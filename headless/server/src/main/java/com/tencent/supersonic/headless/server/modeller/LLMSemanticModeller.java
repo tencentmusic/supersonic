@@ -19,13 +19,13 @@ import dev.langchain4j.provider.ModelProvider;
 import dev.langchain4j.service.AiServices;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.env.Environment;
-import org.springframework.core.io.ClassPathResource;
 
 import java.io.InputStream;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -56,6 +56,8 @@ public class LLMSemanticModeller implements SemanticModeller {
 
     private final ObjectMapper objectMapper = JsonUtil.INSTANCE.getObjectMapper();
 
+    private BiFunction<DbSchema, List<DbSchema>, ModelSchema> extractorOverride;
+
     public LLMSemanticModeller() {
         ChatAppManager.register(APP_KEY, ChatApp.builder().prompt(INSTRUCTION).name("构造数据语义模型")
                 .appModule(AppModule.HEADLESS).description("通过大模型来构造数据语义模型").enable(true).build());
@@ -77,13 +79,45 @@ public class LLMSemanticModeller implements SemanticModeller {
         }
 
         List<DbSchema> otherDbSchema = getOtherDbSchema(dbSchema, dbSchemas);
-        ModelSchemaExtractor extractor =
-                AiServices.create(ModelSchemaExtractor.class, getChatModel(modelBuildReq));
-        Prompt prompt = generatePrompt(dbSchema, otherDbSchema, chatApp.get());
-        modelSchema = extractor.generateModelSchema(prompt.toUserMessage().singleText());
-        log.info("dbSchema:  {}\n otherRelatedDBSchema:{}\n modelSchema: {}",
-                JsonUtil.toString(dbSchema), JsonUtil.toString(otherDbSchema),
-                JsonUtil.toString(modelSchema));
+        if (extractorOverride != null) {
+            ModelSchema generated = extractorOverride.apply(dbSchema, otherDbSchema);
+            if (generated != null) {
+                applyGeneratedSchema(modelSchema, generated);
+            }
+            return;
+        }
+        try {
+            ModelSchemaExtractor extractor =
+                    AiServices.create(ModelSchemaExtractor.class, getChatModel(modelBuildReq));
+            Prompt prompt = generatePrompt(dbSchema, otherDbSchema, chatApp.get());
+            ModelSchema generated =
+                    extractor.generateModelSchema(prompt.toUserMessage().singleText());
+            if (generated == null) {
+                log.info("LLM returned empty model schema for table {}", dbSchema.getTable());
+                return;
+            }
+            applyGeneratedSchema(modelSchema, generated);
+            log.info("dbSchema:  {}\n otherRelatedDBSchema:{}\n modelSchema: {}",
+                    JsonUtil.toString(dbSchema), JsonUtil.toString(otherDbSchema),
+                    JsonUtil.toString(modelSchema));
+        } catch (Exception e) {
+            log.warn("LLM model schema generation failed for table {}, keep rule-based result",
+                    dbSchema.getTable(), e);
+        }
+    }
+
+    void setExtractorOverride(
+            BiFunction<DbSchema, List<DbSchema>, ModelSchema> extractorOverride) {
+        this.extractorOverride = extractorOverride;
+    }
+
+    private void applyGeneratedSchema(ModelSchema target, ModelSchema generated) {
+        target.setName(generated.getName());
+        target.setBizName(generated.getBizName());
+        target.setDescription(generated.getDescription());
+        if (generated.getSemanticColumns() != null) {
+            target.setSemanticColumns(generated.getSemanticColumns());
+        }
     }
 
     private List<DbSchema> getOtherDbSchema(DbSchema curSchema, List<DbSchema> dbSchemas) {
@@ -112,22 +146,52 @@ public class LLMSemanticModeller implements SemanticModeller {
     }
 
     private String loadExemplars() {
-        Environment environment = ContextUtils.getBean(Environment.class);
-        String enableExemplarLoading =
-                environment.getProperty("s2.model.building.exemplars.enabled");
-        if (Boolean.FALSE.equals(Boolean.parseBoolean(enableExemplarLoading))) {
+        if (!isModelBuildingExemplarsEnabled()) {
             log.info("Not enable load model-building exemplars");
             return "";
         }
+        return loadExemplarFile(SYS_EXEMPLAR_FILE);
+    }
+
+    boolean isModelBuildingExemplarsEnabled() {
+        Boolean configured = getConfiguredExemplarLoading();
+        return configured == null || configured;
+    }
+
+    private Boolean getConfiguredExemplarLoading() {
         try {
-            ClassPathResource resource = new ClassPathResource(SYS_EXEMPLAR_FILE);
-            if (resource.exists()) {
-                InputStream inputStream = resource.getInputStream();
-                return objectMapper
-                        .writeValueAsString(objectMapper.readValue(inputStream, Object.class));
+            Environment environment = ContextUtils.getBean(Environment.class);
+            if (environment == null) {
+                return null;
+            }
+            String enableExemplarLoading =
+                    environment.getProperty("s2.model.building.exemplars.enabled");
+            if (enableExemplarLoading == null) {
+                return null;
+            }
+            return Boolean.parseBoolean(enableExemplarLoading);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    String loadExemplarJson(String resourcePath) {
+        return isModelBuildingExemplarsEnabled() ? loadExemplarFile(resourcePath) : "";
+    }
+
+    private String loadExemplarFile(String resourcePath) {
+        try {
+            ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
+            if (classLoader == null) {
+                classLoader = getClass().getClassLoader();
+            }
+            InputStream inputStream = classLoader.getResourceAsStream(resourcePath);
+            if (inputStream != null) {
+                return objectMapper.writeValueAsString(
+                        objectMapper.readValue(inputStream, Object.class));
             }
         } catch (Exception e) {
-            log.error("Failed to load model-building system exemplars", e);
+            log.error("Failed to load model-building system exemplars: {}", resourcePath, e);
         }
         return "";
     }

@@ -106,10 +106,14 @@ public class ModelServiceImpl implements ModelService {
         List<ModelResp> modelResps = Lists.newArrayList();
         Map<String, ModelSchema> modelSchemaMap = buildModelSchema(modelBuildReq);
         for (Map.Entry<String, ModelSchema> entry : modelSchemaMap.entrySet()) {
-            ModelReq modelReq =
-                    ModelConverter.convert(entry.getValue(), modelBuildReq, entry.getKey());
-            ModelResp modelResp = createModel(modelReq, user);
-            modelResps.add(modelResp);
+            try {
+                ModelReq modelReq =
+                        ModelConverter.convert(entry.getValue(), modelBuildReq, entry.getKey());
+                ModelResp modelResp = createModel(modelReq, user);
+                modelResps.add(modelResp);
+            } catch (Exception e) {
+                log.error("Failed to create model for table {}", entry.getKey(), e);
+            }
         }
         return modelResps;
     }
