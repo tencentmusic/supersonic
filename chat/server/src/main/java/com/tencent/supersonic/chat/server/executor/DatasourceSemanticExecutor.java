@@ -573,9 +573,6 @@ public class DatasourceSemanticExecutor implements ChatQueryExecutor {
     }
 
     private boolean matchesMetric(DatasourceMetricMetadata metric, Map<String, Object> payload) {
-        if (!DatasourceSemanticIntent.ENTITY_METRIC.equalsIgnoreCase(string(payload, "entity"))) {
-            // still allow filtering when entity isn't explicitly set
-        }
         Long id = firstLong(payload, METRIC_ID_KEYS);
         if (id != null && !Objects.equals(id, metric.getId())) {
             return false;

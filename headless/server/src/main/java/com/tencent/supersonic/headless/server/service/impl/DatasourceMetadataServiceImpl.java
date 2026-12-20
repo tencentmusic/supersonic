@@ -65,8 +65,6 @@ import java.util.stream.Collectors;
 @Service
 public class DatasourceMetadataServiceImpl implements DatasourceMetadataService {
 
-    private static final String DIMENSION_TIME_FORMAT = "dateFormat";
-
     private final DatabaseService databaseService;
     private final ModelService modelService;
     private final MetricService metricService;
