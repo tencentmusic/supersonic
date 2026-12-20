@@ -1,5 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Button, Form, Input, Modal, Select, Space, Steps, Switch, Table, Tag, message } from 'antd';
+import {
+  Alert,
+  Button,
+  Form,
+  Input,
+  Modal,
+  Select,
+  Space,
+  Steps,
+  Switch,
+  Table,
+  Tag,
+  message,
+} from 'antd';
 import { useModel } from '@umijs/max';
 import {
   buildModelSchema,
@@ -231,10 +244,7 @@ const GeneratedModelModal: React.FC<Props> = ({
     );
   };
 
-  const updateSchema = (
-    tableKey: string,
-    patch: Partial<GeneratedItem['schema']>,
-  ) => {
+  const updateSchema = (tableKey: string, patch: Partial<GeneratedItem['schema']>) => {
     setGeneratedList((preList) =>
       preList.map((item) =>
         item.tableKey === tableKey ? { ...item, schema: { ...item.schema, ...patch } } : item,
@@ -318,9 +328,7 @@ const GeneratedModelModal: React.FC<Props> = ({
           <input
             type="checkbox"
             checked={record.checked}
-            onChange={(event) =>
-              updateField(tableKey, value, { checked: event.target.checked })
-            }
+            onChange={(event) => updateField(tableKey, value, { checked: event.target.checked })}
           />
           <span>{value}</span>
         </Space>
@@ -379,9 +387,7 @@ const GeneratedModelModal: React.FC<Props> = ({
           <Select
             style={{ width: 110 }}
             value={value || 'SUM'}
-            onChange={(nextAgg) =>
-              updateField(tableKey, record.fieldName, { agg: nextAgg })
-            }
+            onChange={(nextAgg) => updateField(tableKey, record.fieldName, { agg: nextAgg })}
           >
             <Option value="SUM">SUM</Option>
             <Option value="MAX">MAX</Option>

@@ -42,8 +42,9 @@ const FIELD_TYPE_MAPPING: FieldTypeMapping[] = [
   { apiName: 'measure', type: EnumDataSourceType.MEASURES },
 ];
 
-const DEFAULT_MAPPING: FieldTypeMapping =
-  FIELD_TYPE_MAPPING.find((item) => item.apiName === 'categorical')!;
+const DEFAULT_MAPPING: FieldTypeMapping = FIELD_TYPE_MAPPING.find(
+  (item) => item.apiName === 'categorical',
+)!;
 
 export const classifyFieldType = (fieldType?: string): FieldTypeMapping => {
   if (!fieldType) {
@@ -53,9 +54,7 @@ export const classifyFieldType = (fieldType?: string): FieldTypeMapping => {
 };
 
 export const toBackendFieldType = (type: EnumDataSourceType): string => {
-  return (
-    FIELD_TYPE_MAPPING.find((item) => item.type === type) || DEFAULT_MAPPING
-  ).apiName;
+  return (FIELD_TYPE_MAPPING.find((item) => item.type === type) || DEFAULT_MAPPING).apiName;
 };
 
 export const toFieldItems = (columns: GeneratedSemanticColumn[] = []): GeneratedFieldItem[] => {
@@ -76,7 +75,7 @@ export const toFieldItems = (columns: GeneratedSemanticColumn[] = []): Generated
 
 export const normalizeGeneratedSchemaMap = (
   data: unknown,
-): Array<{ tableKey: string; schema: GeneratedModelSchema }> => {
+): { tableKey: string; schema: GeneratedModelSchema }[] => {
   if (!data || typeof data !== 'object') {
     return [];
   }
