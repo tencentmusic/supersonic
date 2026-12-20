@@ -80,6 +80,38 @@ public class RuleModelBuildTest extends BaseTest {
     }
 
     @Test
+    public void testBuildModelSchemaHonorsEditedModelSchema() throws SQLException {
+        ModelBuildReq req = new ModelBuildReq();
+        req.setDatabaseId(1L);
+        req.setDb("semantic");
+        req.setTables(Lists.newArrayList("s2_user_department"));
+        ModelSchema edited = new ModelSchema();
+        edited.setName("用户部门");
+        edited.setBizName("UserDept");
+        edited.setDescription("自定义描述");
+        com.tencent.supersonic.headless.api.pojo.SemanticColumn col =
+                new com.tencent.supersonic.headless.api.pojo.SemanticColumn();
+        col.setColumnName("user_name");
+        col.setName("用户名");
+        col.setDataType("VARCHAR");
+        col.setExpr("user_name");
+        col.setFiledType(FieldType.primary_key);
+        col.setAgg(com.tencent.supersonic.common.pojo.enums.AggOperatorEnum.NONE);
+        edited.setSemanticColumns(java.util.Collections.singletonList(col));
+        req.setModelSchema(edited);
+
+        Map<String, ModelSchema> modelSchemaMap = modelService.buildModelSchema(req);
+
+        ModelSchema result = modelSchemaMap.get("s2_user_department");
+        Assertions.assertEquals("用户部门", result.getName());
+        Assertions.assertEquals("UserDept", result.getBizName());
+        Assertions.assertEquals("自定义描述", result.getDescription());
+        Assertions.assertEquals(1, result.getSemanticColumns().size());
+        Assertions.assertEquals("用户名",
+                result.getSemanticColumns().get(0).getName());
+    }
+
+    @Test
     public void testCreateModelBatchCreatesModelsAndDoesNotBlockOnBadTable() throws Exception {
         ModelBuildReq req = new ModelBuildReq();
         req.setDatabaseId(1L);

@@ -1,4 +1,4 @@
-import { EnumDataSourceType, EnumModelDataType } from '../constants';
+import { EnumDataSourceType } from '../constants';
 
 export type GeneratedSemanticColumn = {
   columnName: string;
@@ -8,7 +8,6 @@ export type GeneratedSemanticColumn = {
   agg?: string;
   name?: string;
   expr?: string;
-  unit?: string;
 };
 
 export type GeneratedModelSchema = {
@@ -24,7 +23,6 @@ export type GeneratedFieldItem = {
   name: string;
   comment?: string;
   type: EnumDataSourceType;
-  classType: EnumModelDataType;
   agg?: string;
   expr?: string;
   checked: boolean;
@@ -32,64 +30,32 @@ export type GeneratedFieldItem = {
 
 type FieldTypeMapping = {
   type: EnumDataSourceType;
-  classType: EnumModelDataType;
+  apiName: string;
 };
 
-const FIELD_TYPE_MAPPING: Record<string, FieldTypeMapping> = {
-  primary_key: {
-    type: EnumDataSourceType.PRIMARY,
-    classType: EnumModelDataType.DIMENSION,
-  },
-  foreign_key: {
-    type: EnumDataSourceType.FOREIGN,
-    classType: EnumModelDataType.DIMENSION,
-  },
-  partition_time: {
-    type: EnumDataSourceType.PARTITION_TIME,
-    classType: EnumModelDataType.DIMENSION,
-  },
-  time: {
-    type: EnumDataSourceType.TIME,
-    classType: EnumModelDataType.DIMENSION,
-  },
-  categorical: {
-    type: EnumDataSourceType.CATEGORICAL,
-    classType: EnumModelDataType.DIMENSION,
-  },
-  measure: {
-    type: EnumDataSourceType.MEASURES,
-    classType: EnumModelDataType.MEASURES,
-  },
-};
+const FIELD_TYPE_MAPPING: FieldTypeMapping[] = [
+  { apiName: 'primary_key', type: EnumDataSourceType.PRIMARY },
+  { apiName: 'foreign_key', type: EnumDataSourceType.FOREIGN },
+  { apiName: 'partition_time', type: EnumDataSourceType.PARTITION_TIME },
+  { apiName: 'time', type: EnumDataSourceType.TIME },
+  { apiName: 'categorical', type: EnumDataSourceType.CATEGORICAL },
+  { apiName: 'measure', type: EnumDataSourceType.MEASURES },
+];
 
-const DEFAULT_MAPPING: FieldTypeMapping = {
-  type: EnumDataSourceType.CATEGORICAL,
-  classType: EnumModelDataType.DIMENSION,
-};
+const DEFAULT_MAPPING: FieldTypeMapping =
+  FIELD_TYPE_MAPPING.find((item) => item.apiName === 'categorical')!;
 
 export const classifyFieldType = (fieldType?: string): FieldTypeMapping => {
   if (!fieldType) {
     return DEFAULT_MAPPING;
   }
-  return FIELD_TYPE_MAPPING[fieldType] || DEFAULT_MAPPING;
+  return FIELD_TYPE_MAPPING.find((item) => item.apiName === fieldType) || DEFAULT_MAPPING;
 };
 
 export const toBackendFieldType = (type: EnumDataSourceType): string => {
-  switch (type) {
-    case EnumDataSourceType.PRIMARY:
-      return 'primary_key';
-    case EnumDataSourceType.FOREIGN:
-      return 'foreign_key';
-    case EnumDataSourceType.PARTITION_TIME:
-      return 'partition_time';
-    case EnumDataSourceType.TIME:
-      return 'time';
-    case EnumDataSourceType.MEASURES:
-      return 'measure';
-    case EnumDataSourceType.CATEGORICAL:
-    default:
-      return 'categorical';
-  }
+  return (
+    FIELD_TYPE_MAPPING.find((item) => item.type === type) || DEFAULT_MAPPING
+  ).apiName;
 };
 
 export const toFieldItems = (columns: GeneratedSemanticColumn[] = []): GeneratedFieldItem[] => {
@@ -101,8 +67,7 @@ export const toFieldItems = (columns: GeneratedSemanticColumn[] = []): Generated
       name: column.name || column.columnName || '',
       comment: column.comment,
       type: mapping.type,
-      classType: mapping.classType,
-      agg: column.agg,
+      agg: mapping.type === EnumDataSourceType.MEASURES ? column.agg || 'SUM' : column.agg,
       expr: column.expr || column.columnName,
       checked: true,
     };
@@ -115,10 +80,8 @@ export const normalizeGeneratedSchemaMap = (
   if (!data || typeof data !== 'object') {
     return [];
   }
-  return Object.keys(data as Record<string, GeneratedModelSchema>)
-    .map((tableKey) => ({
-      tableKey,
-      schema: (data as Record<string, GeneratedModelSchema>)[tableKey] || {},
-    }))
+  const schemaMap = data as Record<string, GeneratedModelSchema>;
+  return Object.keys(schemaMap)
+    .map((tableKey) => ({ tableKey, schema: schemaMap[tableKey] }))
     .filter((item) => item.schema && item.schema.semanticColumns !== undefined);
 };
