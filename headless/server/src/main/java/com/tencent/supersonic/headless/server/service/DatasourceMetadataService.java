@@ -3,6 +3,7 @@ package com.tencent.supersonic.headless.server.service;
 import com.tencent.supersonic.common.pojo.ModelRela;
 import com.tencent.supersonic.common.pojo.User;
 import com.tencent.supersonic.headless.api.pojo.ModelSchema;
+import com.tencent.supersonic.headless.api.pojo.response.DatabaseResp;
 import com.tencent.supersonic.headless.api.pojo.response.DatasourceMetadataResp;
 import com.tencent.supersonic.headless.api.pojo.response.DimensionResp;
 import com.tencent.supersonic.headless.api.pojo.response.MetricResp;
@@ -19,6 +20,8 @@ import java.util.Map;
 public interface DatasourceMetadataService {
 
     DatasourceMetadataResp getMetadata(Long databaseId, User user);
+
+    List<DatabaseResp> getAccessibleDatabases(User user);
 
     void checkEditPermission(Long databaseId, User user);
 

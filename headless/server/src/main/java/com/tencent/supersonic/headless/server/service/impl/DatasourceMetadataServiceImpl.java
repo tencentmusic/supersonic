@@ -163,6 +163,11 @@ public class DatasourceMetadataServiceImpl implements DatasourceMetadataService 
     }
 
     @Override
+    public List<DatabaseResp> getAccessibleDatabases(User user) {
+        return databaseService.getDatabaseList(user);
+    }
+
+    @Override
     public void checkEditPermission(Long databaseId, User user) {
         requireEditPermission(databaseId, user);
     }

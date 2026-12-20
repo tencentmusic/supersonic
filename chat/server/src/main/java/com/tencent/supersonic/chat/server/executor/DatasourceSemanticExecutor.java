@@ -113,8 +113,12 @@ public class DatasourceSemanticExecutor implements ChatQueryExecutor {
                 return errorResult(parseInfo, request, "该智能体已关闭语义维护能力，当前为只读模式");
             }
             metadataService.checkEditPermission(databaseId, user);
+            DatasourceMetadataResp metadata = metadataService.getMetadata(databaseId, user);
+            Map<String, Object> resolvedPayload =
+                    resolvePayloadTargets(action, entity, payload, metadata);
+            intent.setPayload(resolvedPayload);
             Map<String, Object> proposedChange =
-                    buildProposedChange(databaseId, action, entity, payload, metadataService, user);
+                    buildProposedChange(databaseId, action, entity, resolvedPayload, metadata);
             PendingChange pendingChange = confirmationService.propose(agent.getId(), databaseId,
                     request.getChatId(), request.getQueryId(), parseInfo.getId(), user.getName(),
                     intent, proposedChange);
@@ -298,9 +302,8 @@ public class DatasourceSemanticExecutor implements ChatQueryExecutor {
     }
 
     private Map<String, Object> buildProposedChange(Long databaseId, String action, String entity,
-            Map<String, Object> payload, DatasourceMetadataService metadataService, User user) {
+            Map<String, Object> payload, DatasourceMetadataResp metadata) {
         validateProposal(action, entity, payload);
-        DatasourceMetadataResp metadata = metadataService.getMetadata(databaseId, user);
         Map<String, Object> proposed = new LinkedHashMap<>();
         proposed.put("action", action);
         proposed.put("entity", entity);
@@ -314,6 +317,200 @@ public class DatasourceSemanticExecutor implements ChatQueryExecutor {
         }
         proposed.put("summary", buildSummary(action, entity, payload, metadata));
         return proposed;
+    }
+
+    private Map<String, Object> resolvePayloadTargets(String action, String entity,
+            Map<String, Object> payload, DatasourceMetadataResp metadata) {
+        Map<String, Object> resolved =
+                new LinkedHashMap<>(payload == null ? Collections.emptyMap() : payload);
+        if (DatasourceSemanticIntent.ENTITY_SCHEMA_BUILD.equals(entity)) {
+            return resolved;
+        }
+        if (DatasourceSemanticIntent.ACTION_CREATE.equals(action)) {
+            if (DatasourceSemanticIntent.ENTITY_METRIC.equals(entity)
+                    || DatasourceSemanticIntent.ENTITY_DIMENSION.equals(entity)) {
+                resolveModelId(resolved, metadata);
+            } else if (DatasourceSemanticIntent.ENTITY_MODEL_RELA.equals(entity)) {
+                resolveRelationModelIds(resolved, metadata);
+            }
+            return resolved;
+        }
+        if (DatasourceSemanticIntent.ENTITY_MODEL.equals(entity)) {
+            resolveEntityId(resolved, MODEL_ID_KEYS, "modelId", "模型",
+                    modelNameCandidates(metadata));
+        } else if (DatasourceSemanticIntent.ENTITY_METRIC.equals(entity)) {
+            resolveEntityId(resolved, METRIC_ID_KEYS, "metricId", "指标",
+                    metricNameCandidates(metadata));
+        } else if (DatasourceSemanticIntent.ENTITY_DIMENSION.equals(entity)) {
+            resolveEntityId(resolved, DIMENSION_ID_KEYS, "dimensionId", "维度",
+                    dimensionNameCandidates(metadata));
+        } else if (DatasourceSemanticIntent.ENTITY_MODEL_RELA.equals(entity)) {
+            resolveEntityId(resolved, RELATION_ID_KEYS, "relationId", "模型关系",
+                    relationNameCandidates(metadata));
+        }
+        return resolved;
+    }
+
+    private void resolveEntityId(Map<String, Object> payload, List<String> idKeys, String idKey,
+            String label, List<TargetCandidate> candidates) {
+        if (firstLong(payload, idKeys) != null) {
+            return;
+        }
+        String name = firstNonBlank(string(payload, "name"), string(payload, "bizName"),
+                string(payload, "keyword"), string(payload, "modelName"),
+                string(payload, "modelBizName"), string(payload, "fromModelName"),
+                string(payload, "toModelName"));
+        if (StringUtils.isBlank(name)) {
+            throw new InvalidArgumentException(
+                    String.format("请明确要操作的%s，例如提供%s名称或ID", label, label));
+        }
+        List<TargetCandidate> exact =
+                candidates.stream().filter(c -> c.matchesExact(name)).collect(Collectors.toList());
+        if (exact.size() == 1) {
+            payload.put(idKey, exact.get(0).id);
+            return;
+        }
+        if (exact.size() > 1) {
+            throw new InvalidArgumentException(
+                    String.format("匹配到多个%s，请提供更精确的名称或ID: %s", label, name));
+        }
+        List<TargetCandidate> fuzzy = candidates.stream().filter(c -> c.matchesContains(name))
+                .collect(Collectors.toList());
+        if (fuzzy.size() == 1) {
+            payload.put(idKey, fuzzy.get(0).id);
+            return;
+        }
+        if (fuzzy.size() > 1) {
+            throw new InvalidArgumentException(
+                    String.format("匹配到多个%s，请提供更精确的名称或ID: %s", label, name));
+        }
+        throw new InvalidArgumentException(String.format("未找到名称为[%s]的%s", name, label));
+    }
+
+    private void resolveModelId(Map<String, Object> payload, DatasourceMetadataResp metadata) {
+        if (firstLong(payload, "modelId") != null) {
+            return;
+        }
+        Object rawModel = payload.get("model");
+        Long byId = toLong(rawModel);
+        if (byId != null) {
+            payload.put("modelId", byId);
+            return;
+        }
+        String name = firstNonBlank(string(payload, "modelName"), string(payload, "modelBizName"),
+                rawModel instanceof String ? (String) rawModel : null);
+        if (StringUtils.isBlank(name)) {
+            throw new InvalidArgumentException("请指定所属模型（提供 modelId、模型名称或模型 bizName）");
+        }
+        List<TargetCandidate> exact = modelNameCandidates(metadata).stream()
+                .filter(c -> c.matchesExact(name)).collect(Collectors.toList());
+        if (exact.size() == 1) {
+            payload.put("modelId", exact.get(0).id);
+            return;
+        }
+        if (exact.size() > 1) {
+            throw new InvalidArgumentException(String.format("匹配到多个模型，请提供更精确的模型名称或ID: %s", name));
+        }
+        List<TargetCandidate> fuzzy = modelNameCandidates(metadata).stream()
+                .filter(c -> c.matchesContains(name)).collect(Collectors.toList());
+        if (fuzzy.size() == 1) {
+            payload.put("modelId", fuzzy.get(0).id);
+            return;
+        }
+        throw new InvalidArgumentException(String.format("未找到名称为[%s]的模型", name));
+    }
+
+    private void resolveRelationModelIds(Map<String, Object> payload,
+            DatasourceMetadataResp metadata) {
+        if (firstLong(payload, "fromModelId", "leftModelId") == null) {
+            Long fromId = findModelId(metadata, firstNonBlank(string(payload, "fromModelName"),
+                    string(payload, "leftModel"), string(payload, "fromModel")));
+            if (fromId == null) {
+                throw new InvalidArgumentException("请指定模型关系的左模型（提供模型ID或名称）");
+            }
+            payload.put("fromModelId", fromId);
+        }
+        if (firstLong(payload, "toModelId", "rightModelId") == null) {
+            Long toId = findModelId(metadata, firstNonBlank(string(payload, "toModelName"),
+                    string(payload, "rightModel"), string(payload, "toModel")));
+            if (toId == null) {
+                throw new InvalidArgumentException("请指定模型关系的右模型（提供模型ID或名称）");
+            }
+            payload.put("toModelId", toId);
+        }
+    }
+
+    private Long findModelId(DatasourceMetadataResp metadata, String nameOrId) {
+        if (StringUtils.isBlank(nameOrId)) {
+            return null;
+        }
+        Long byId = toLong(nameOrId);
+        if (byId != null && metadata.getModels().stream().anyMatch(m -> byId.equals(m.getId()))) {
+            return byId;
+        }
+        List<TargetCandidate> exact = modelNameCandidates(metadata).stream()
+                .filter(c -> c.matchesExact(nameOrId)).collect(Collectors.toList());
+        if (exact.size() == 1) {
+            return exact.get(0).id;
+        }
+        List<TargetCandidate> fuzzy = modelNameCandidates(metadata).stream()
+                .filter(c -> c.matchesContains(nameOrId)).collect(Collectors.toList());
+        if (fuzzy.size() == 1) {
+            return fuzzy.get(0).id;
+        }
+        return null;
+    }
+
+    private List<TargetCandidate> modelNameCandidates(DatasourceMetadataResp metadata) {
+        return metadata
+                .getModels().stream().map(m -> new TargetCandidate(m.getId(), m.getName(),
+                        m.getBizName(), m.getName() + ":" + m.getBizName()))
+                .collect(Collectors.toList());
+    }
+
+    private List<TargetCandidate> metricNameCandidates(DatasourceMetadataResp metadata) {
+        return flatMetrics(metadata).stream().map(m -> new TargetCandidate(m.getId(), m.getName(),
+                m.getBizName(), m.getModelName() + "." + m.getName())).collect(Collectors.toList());
+    }
+
+    private List<TargetCandidate> dimensionNameCandidates(DatasourceMetadataResp metadata) {
+        return flatDimensions(metadata).stream().map(d -> new TargetCandidate(d.getId(),
+                d.getName(), d.getBizName(), d.getModelName() + "." + d.getName()))
+                .collect(Collectors.toList());
+    }
+
+    private List<TargetCandidate> relationNameCandidates(DatasourceMetadataResp metadata) {
+        return metadata.getRelations().stream()
+                .map(r -> new TargetCandidate(r.getId(), r.getFromModelName(), r.getToModelName(),
+                        r.getFromModelName() + "->" + r.getToModelName()))
+                .collect(Collectors.toList());
+    }
+
+    private static final class TargetCandidate {
+        private final Long id;
+        private final String name;
+        private final String bizName;
+        private final String extra;
+
+        private TargetCandidate(Long id, String name, String bizName, String extra) {
+            this.id = id;
+            this.name = name;
+            this.bizName = bizName;
+            this.extra = extra;
+        }
+
+        private boolean matchesExact(String value) {
+            return value.equalsIgnoreCase(StringUtils.defaultString(name))
+                    || value.equalsIgnoreCase(StringUtils.defaultString(bizName))
+                    || value.equalsIgnoreCase(StringUtils.defaultString(extra));
+        }
+
+        private boolean matchesContains(String value) {
+            String lower = value.toLowerCase();
+            return StringUtils.defaultString(name).toLowerCase().contains(lower)
+                    || StringUtils.defaultString(bizName).toLowerCase().contains(lower)
+                    || StringUtils.defaultString(extra).toLowerCase().contains(lower);
+        }
     }
 
     private void validateProposal(String action, String entity, Map<String, Object> payload) {

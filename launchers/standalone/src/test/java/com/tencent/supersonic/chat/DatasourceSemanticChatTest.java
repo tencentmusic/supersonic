@@ -271,6 +271,45 @@ public class DatasourceSemanticChatTest extends BaseTest {
     }
 
     @Test
+    public void testUpdateModelResolvesTargetByName() throws Exception {
+        DatabaseResp database = demoDatabase();
+        Agent agent = createDatasourceAgent(database.getId(), true);
+        long suffix = System.currentTimeMillis();
+        String modelName = "chat_resolve_model_" + suffix;
+        Map<String, Object> modelPayload = new HashMap<>();
+        modelPayload.put("name", modelName);
+        modelPayload.put("bizName", modelName);
+        modelPayload.put("sql", "select * from s2_pv_uv_statis");
+        ModelResp model = datasourceMetadataService.createModel(database.getId(), modelPayload,
+                DataUtils.getUser());
+        try {
+            String command = String.format(
+                    "{\"action\":\"UPDATE\",\"entity\":\"MODEL\",\"payload\":{"
+                            + "\"name\":\"%s\",\"description\":\"resolved by name\"}}",
+                    modelName);
+            ChatParseResp parseResp = parse(command, agent.getId(), database.getId());
+            assertEquals(ParseResp.ParseState.COMPLETED, parseResp.getState());
+            QueryResult proposal = execute(parseResp, command, agent.getId(), database.getId(),
+                    null, null);
+            assertEquals(QueryState.SUCCESS, proposal.getQueryState());
+            Map<String, Object> proposalResponse = response(proposal);
+            assertEquals("confirmation", proposalResponse.get("type"));
+            String token = (String) proposalResponse.get("token");
+            QueryResult confirmed = execute(parseResp, command, agent.getId(), database.getId(),
+                    token, true);
+            assertEquals(QueryState.SUCCESS, confirmed.getQueryState());
+            DatasourceMetadataResp metadata =
+                    datasourceMetadataService.getMetadata(database.getId(), DataUtils.getUser());
+            assertTrue(metadata.getModels().stream()
+                    .anyMatch(item -> item.getId().equals(model.getId())
+                            && "resolved by name".equals(item.getDescription())));
+        } finally {
+            datasourceMetadataService.deleteModel(database.getId(), model.getId(),
+                    DataUtils.getUser());
+        }
+    }
+
+    @Test
     public void testExistingAgentBehaviourRemainsUnchanged() {
         Agent datasetAgent = getAgentByName(S2VisitsDemo.AGENT_NAME);
         ChatParseResp parseResp = chatQueryService
