@@ -23,4 +23,6 @@ public class ChatParseReq {
     private boolean disableLLM = false;
     private Long queryId;
     private SemanticParseInfo selectedParse;
+    private String chatMode;
+    private Long databaseId;
 }

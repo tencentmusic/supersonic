@@ -28,6 +28,8 @@ type Props = {
     isRefresh?: boolean
   ) => void;
   onSendMsg: (value: string) => void;
+  chatMode?: string;
+  databaseId?: number;
 };
 
 const MessageContainer: React.FC<Props> = ({
@@ -43,6 +45,8 @@ const MessageContainer: React.FC<Props> = ({
   isDebugMode,
   onMsgDataLoaded,
   onSendMsg,
+  chatMode,
+  databaseId,
 }) => {
   const [triggerResize, setTriggerResize] = useState(false);
   const onResize = useCallback(() => {
@@ -111,6 +115,8 @@ const MessageContainer: React.FC<Props> = ({
                     triggerResize={triggerResize}
                     isDeveloper={isDeveloper}
                     integrateSystem={integrateSystem}
+                    chatMode={chatMode}
+                    databaseId={databaseId}
                     onMsgDataLoaded={(data: MsgDataType, valid: boolean, isRefresh) => {
                       onMsgDataLoaded(data, msgId, msgValue || msg || '', valid, isRefresh);
                     }}
@@ -135,7 +141,9 @@ function areEqual(prevProps: Props, nextProps: Props) {
     prevProps.historyVisible === nextProps.historyVisible &&
     prevProps.currentAgent === nextProps.currentAgent &&
     prevProps.chatVisible === nextProps.chatVisible &&
-    prevProps.isSimpleMode === nextProps.isSimpleMode
+    prevProps.isSimpleMode === nextProps.isSimpleMode &&
+    prevProps.chatMode === nextProps.chatMode &&
+    prevProps.databaseId === nextProps.databaseId
   ) {
     return true;
   }

@@ -49,6 +49,8 @@ export function chatParse({
   queryId,
   filters,
   parseInfo,
+  chatMode,
+  databaseId,
 }: {
   queryText: string;
   chatId?: number;
@@ -58,6 +60,8 @@ export function chatParse({
   parseId?: number;
   filters?: any[];
   parseInfo?: ChatContextType;
+  chatMode?: string;
+  databaseId?: number;
 }) {
   return axios.post<ParseDataType>(`${prefix}/chat/query/parse`, {
     queryText,
@@ -67,6 +71,8 @@ export function chatParse({
     parseId,
     queryId,
     selectedParse: parseInfo,
+    chatMode,
+    databaseId,
     queryFilters: filters
       ? {
           filters,
@@ -80,7 +86,13 @@ export function chatExecute(
   chatId: number,
   parseInfo: ChatContextType,
   agentId?: number,
-  streamingResult?:boolean
+  streamingResult?: boolean,
+  options?: {
+    chatMode?: string;
+    databaseId?: number;
+    confirmationToken?: string;
+    confirmed?: boolean;
+  }
 ) {
   return axios.post<MsgDataType>(`${prefix}/chat/query/execute`, {
     queryText,
@@ -88,7 +100,11 @@ export function chatExecute(
     chatId: chatId || DEFAULT_CHAT_ID,
     queryId: parseInfo.queryId,
     parseId: parseInfo.id,
-    streamingResult:streamingResult
+    streamingResult: streamingResult,
+    chatMode: options?.chatMode,
+    databaseId: options?.databaseId,
+    confirmationToken: options?.confirmationToken,
+    confirmed: options?.confirmed,
   });
 }
 
@@ -98,6 +114,10 @@ export function getExecuteSummary(
   return axios.post<MsgDataType>(`${prefix}/chat/query/getExecuteSummary`, {
     queryId: queryId,
   });
+}
+
+export function queryDatabaseList() {
+  return axios.get<any[]>(`${prefix}/semantic/database/getDatabaseList`);
 }
 
 export function switchEntity(entityId: string, modelId?: number, chatId?: number) {

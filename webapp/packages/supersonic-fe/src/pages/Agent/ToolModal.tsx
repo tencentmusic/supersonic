@@ -1,10 +1,10 @@
-import { Form, Modal, Input, Select, Button, TreeSelect, message } from 'antd';
+import { Form, Modal, Input, Select, Button, TreeSelect, message, Switch } from 'antd';
 import { AgentToolType, AgentToolTypeEnum, MetricOptionType, QUERY_MODE_LIST } from './type';
 import { useEffect, useState } from 'react';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import styles from './style.less';
 import { traverseTree, uuid } from '@/utils/utils';
-import { getModelList } from './service';
+import { getModelList, getDatabaseList } from './service';
 import { PluginType } from '../ChatPlugin/type';
 import { getToolTypes } from './service';
 import { getPluginList } from '../ChatPlugin/service';
@@ -24,6 +24,7 @@ const ToolModal: React.FC<Props> = ({ editTool, onSaveTool, onCancel }) => {
   const [examples, setExamples] = useState<{ id: string; question?: string }[]>([]);
   const [metricOptions, setMetricOptions] = useState<MetricOptionType[]>([]);
   const [plugins, setPlugins] = useState<PluginType[]>([]);
+  const [databases, setDatabases] = useState<any[]>([]);
   const [toolTypesOptions, setToolTypesOptions] = useState<OptionsItem[]>([]);
   const [form] = Form.useForm();
 
@@ -43,15 +44,26 @@ const ToolModal: React.FC<Props> = ({ editTool, onSaveTool, onCancel }) => {
     setPlugins(res.data || []);
   };
 
+  const initDatabaseList = async () => {
+    const res = await getDatabaseList();
+    const list = (res.data || []).filter((item: any) => item.hasUsePermission);
+    setDatabases(list);
+  };
+
   useEffect(() => {
     initModelList();
     initPluginList();
+    initDatabaseList();
     queryToolTypes();
   }, []);
 
   useEffect(() => {
     if (editTool) {
-      form.setFieldsValue({ ...editTool, plugins: editTool.plugins?.[0] });
+      form.setFieldsValue({
+        ...editTool,
+        plugins: editTool.plugins?.[0],
+        allowMaintain: editTool.allowMaintain !== false,
+      });
       setToolType(editTool.type);
       setExamples(
         (editTool.exampleQuestions || []).map((item) => ({ id: uuid(), question: item })),
@@ -85,11 +97,14 @@ const ToolModal: React.FC<Props> = ({ editTool, onSaveTool, onCancel }) => {
   const onOk = async () => {
     const values = await form.validateFields();
     setSaveLoading(true);
+    const isDatasource = values.type === AgentToolTypeEnum.DATASOURCE;
     await onSaveTool({
       id: editTool?.id,
       ...values,
       exampleQuestions: examples.map((item) => item.question).filter((item) => item),
       plugins: values.plugins ? [values.plugins] : undefined,
+      databaseIds: isDatasource ? values.databaseIds : undefined,
+      allowMaintain: isDatasource ? values.allowMaintain !== false : undefined,
       metricOptions: metricOptions.map((item) => ({ ...item, modelId: values.modelId })),
     });
     setSaveLoading(false);
@@ -128,7 +143,7 @@ const ToolModal: React.FC<Props> = ({ editTool, onSaveTool, onCancel }) => {
               />
             </FormItem>
           )}
-        {toolType === AgentToolTypeEnum.NL2SQL_LLM && (
+        {[AgentToolTypeEnum.NL2SQL_LLM, AgentToolTypeEnum.DATASOURCE].includes(toolType) && (
           <FormItem name="exampleQuestions" label="示例问题">
             <div className={styles.paramsSection}>
               {examples.map((example) => {
@@ -163,6 +178,38 @@ const ToolModal: React.FC<Props> = ({ editTool, onSaveTool, onCancel }) => {
               </Button>
             </div>
           </FormItem>
+        )}
+        {toolType === AgentToolTypeEnum.DATASOURCE && (
+          <>
+            <FormItem
+              name="databaseIds"
+              label="数据源"
+              rules={[
+                { required: true, type: 'array', min: 1, message: '请至少选择一个数据源' },
+              ]}
+            >
+              <Select
+                mode="multiple"
+                placeholder="请选择数据源"
+                options={databases.map((database) => ({
+                  label: database.name,
+                  value: database.id,
+                }))}
+                showSearch
+                filterOption={(input, option) =>
+                  ((option?.label ?? '') as string).toLowerCase().includes(input.toLowerCase())
+                }
+              />
+            </FormItem>
+            <FormItem
+              name="allowMaintain"
+              label="允许维护语义"
+              valuePropName="checked"
+              initialValue={true}
+            >
+              <Switch checkedChildren="允许" unCheckedChildren="只读" />
+            </FormItem>
+          </>
         )}
         {toolType === AgentToolTypeEnum.PLUGIN && (
           <FormItem name="plugins" label="插件">

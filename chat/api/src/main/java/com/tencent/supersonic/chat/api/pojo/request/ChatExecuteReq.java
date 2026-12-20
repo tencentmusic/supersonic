@@ -19,4 +19,8 @@ public class ChatExecuteReq {
     private String queryText;
     private boolean saveAnswer;
     private boolean streamingResult;
+    private String chatMode;
+    private Long databaseId;
+    private String confirmationToken;
+    private Boolean confirmed;
 }

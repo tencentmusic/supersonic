@@ -15,6 +15,11 @@ public class NL2PluginParser implements ChatQueryParser {
             ComponentFactory.getPluginRecognizers();
 
     public boolean accept(ParseContext parseContext) {
+        if (parseContext.getRequest() != null
+                && com.tencent.supersonic.chat.api.pojo.enums.ChatMode.DATASOURCE.name()
+                        .equalsIgnoreCase(parseContext.getRequest().getChatMode())) {
+            return false;
+        }
         return parseContext.getAgent().containsPluginTool();
     }
 

@@ -3,6 +3,7 @@ import { CheckCircleFilled, InfoCircleOutlined } from '@ant-design/icons';
 import { PREFIX_CLS, MsgContentTypeEnum } from '../../common/constants';
 import { MsgDataType } from '../../common/type';
 import ChatMsg from '../ChatMsg';
+import DatasourceSemanticResult from '../ChatMsg/DatasourceSemanticResult';
 import WebPage from '../ChatMsg/WebPage';
 import Loading from './Loading';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
@@ -25,6 +26,11 @@ type Props = {
   triggerResize?: boolean;
   isDeveloper?: boolean;
   isSimpleMode?: boolean;
+  parseId?: number;
+  agentId?: number;
+  conversationId?: number;
+  chatMode?: string;
+  databaseId?: number;
 };
 
 const ExecuteItem: React.FC<Props> = ({
@@ -42,6 +48,11 @@ const ExecuteItem: React.FC<Props> = ({
   triggerResize,
   isDeveloper,
   isSimpleMode,
+  parseId,
+  agentId,
+  conversationId,
+  chatMode,
+  databaseId,
 }) => {
   const prefixCls = `${PREFIX_CLS}-item`;
   const [showMsgContentTable, setShowMsgContentTable] = useState<boolean>(false);
@@ -160,6 +171,17 @@ const ExecuteItem: React.FC<Props> = ({
 
           {renderCustomExecuteNode && executeItemNode ? (
             executeItemNode
+          ) : data?.queryMode === 'DATASOURCE_SEMANTIC' ? (
+            <DatasourceSemanticResult
+              data={data}
+              question={question}
+              queryId={queryId}
+              parseId={parseId}
+              agentId={agentId}
+              conversationId={conversationId}
+              chatMode={chatMode}
+              databaseId={databaseId}
+            />
           ) : data?.queryMode === 'PLAIN_TEXT' || data?.queryMode === 'WEB_SERVICE' ? (
             data?.textResult
           ) : data?.queryMode === 'WEB_PAGE' ? (
