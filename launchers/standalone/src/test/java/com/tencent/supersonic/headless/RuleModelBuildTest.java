@@ -4,6 +4,7 @@ import com.tencent.supersonic.common.pojo.User;
 import com.tencent.supersonic.headless.api.pojo.ModelSchema;
 import com.tencent.supersonic.headless.api.pojo.enums.FieldType;
 import com.tencent.supersonic.headless.api.pojo.request.ModelBuildReq;
+import com.tencent.supersonic.headless.api.pojo.response.ModelResp;
 import com.tencent.supersonic.headless.server.service.ModelService;
 import com.google.common.collect.Lists;
 import org.junit.jupiter.api.Assertions;
@@ -12,6 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.TestPropertySource;
 
 import java.sql.SQLException;
+import java.util.List;
 import java.util.Map;
 
 @TestPropertySource(properties = {
@@ -118,11 +120,17 @@ public class RuleModelBuildTest extends BaseTest {
         req.setDomainId(1L);
         req.setDb("semantic");
         req.setTables(Lists.newArrayList("s2_user_department", "s2_stay_time_statis"));
+        User user = User.getDefaultUser();
 
-        int created = modelService.createModel(req, User.getDefaultUser()).size();
-
-        Assertions.assertTrue(created >= 1,
-                "at least one model should be created from the batch");
+        List<ModelResp> created = modelService.createModel(req, user);
+        try {
+            Assertions.assertTrue(created.size() >= 1,
+                    "at least one model should be created from the batch");
+        } finally {
+            for (ModelResp modelResp : created) {
+                modelService.deleteModel(modelResp.getId(), user);
+            }
+        }
     }
 
 }
