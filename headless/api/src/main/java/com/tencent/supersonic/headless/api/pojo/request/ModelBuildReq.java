@@ -2,6 +2,7 @@ package com.tencent.supersonic.headless.api.pojo.request;
 
 import com.tencent.supersonic.common.pojo.ChatModelConfig;
 import com.tencent.supersonic.headless.api.pojo.DbSchema;
+import com.tencent.supersonic.headless.api.pojo.ModelSchema;
 import lombok.Data;
 
 import java.util.List;
@@ -34,4 +35,5 @@ public class ModelBuildReq {
     private Integer chatModelId;
 
     private ChatModelConfig chatModelConfig;
+    private ModelSchema modelSchema;
 }

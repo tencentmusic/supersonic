@@ -106,10 +106,14 @@ public class ModelServiceImpl implements ModelService {
         List<ModelResp> modelResps = Lists.newArrayList();
         Map<String, ModelSchema> modelSchemaMap = buildModelSchema(modelBuildReq);
         for (Map.Entry<String, ModelSchema> entry : modelSchemaMap.entrySet()) {
-            ModelReq modelReq =
-                    ModelConverter.convert(entry.getValue(), modelBuildReq, entry.getKey());
-            ModelResp modelResp = createModel(modelReq, user);
-            modelResps.add(modelResp);
+            try {
+                ModelReq modelReq =
+                        ModelConverter.convert(entry.getValue(), modelBuildReq, entry.getKey());
+                ModelResp modelResp = createModel(modelReq, user);
+                modelResps.add(modelResp);
+            } catch (Exception e) {
+                log.error("Failed to create model for table {}", entry.getKey(), e);
+            }
         }
         return modelResps;
     }
@@ -242,7 +246,35 @@ public class ModelServiceImpl implements ModelService {
         for (SemanticModeller semanticModeller : semanticModellers) {
             semanticModeller.build(curSchema, dbSchemas, modelSchema, modelBuildReq);
         }
+        ModelSchema edited = modelBuildReq.getModelSchema();
+        if (edited != null) {
+            applyModelSchemaOverrides(modelSchema, edited);
+        }
         modelSchemaMap.put(curSchema.getTable(), modelSchema);
+    }
+
+    private void applyModelSchemaOverrides(ModelSchema generated, ModelSchema edited) {
+        if (generated.getSemanticColumns() == null
+                || generated.getSemanticColumns().isEmpty()) {
+            generated.setName(edited.getName());
+            generated.setBizName(edited.getBizName());
+            generated.setDescription(edited.getDescription());
+            generated.setSemanticColumns(edited.getSemanticColumns());
+            return;
+        }
+        if (edited.getName() != null) {
+            generated.setName(edited.getName());
+        }
+        if (edited.getBizName() != null) {
+            generated.setBizName(edited.getBizName());
+        }
+        if (edited.getDescription() != null) {
+            generated.setDescription(edited.getDescription());
+        }
+        if (edited.getSemanticColumns() == null || edited.getSemanticColumns().isEmpty()) {
+            return;
+        }
+        generated.setSemanticColumns(new ArrayList<>(edited.getSemanticColumns()));
     }
 
     private List<DbSchema> getDbSchemes(ModelBuildReq modelBuildReq) throws SQLException {

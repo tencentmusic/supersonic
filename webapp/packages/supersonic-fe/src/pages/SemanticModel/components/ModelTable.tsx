@@ -6,6 +6,7 @@ import { StatusEnum } from '../enum';
 import { useModel, history } from '@umijs/max';
 import { deleteModel, batchUpdateModelStatus } from '../service';
 import ClassModelTypeModal from './ClassModelTypeModal';
+import GeneratedModelModal from '../Datasource/components/GeneratedModelModal';
 import { ColumnsConfig } from './TableColumnRender';
 import TableHeaderFilter from '@/components/TableHeaderFilter';
 import moment from 'moment';
@@ -28,6 +29,7 @@ const ModelTable: React.FC<Props> = ({ modelList, disabledEdit = false, onModelC
   const [modelItem, setModelItem] = useState<ISemantic.IModelItem>();
   const [filterParams, setFilterParams] = useState<Record<string, any>>({});
   const [createDataSourceModalOpen, setCreateDataSourceModalOpen] = useState(false);
+  const [generateModelModalOpen, setGenerateModelModalOpen] = useState(false);
   const [currentPageNumber, setCurrentPageNumber] = useState<number>(1);
   const actionRef = useRef<ActionType>();
   const [isEditing, setIsEditing] = useState<boolean>(false);
@@ -273,6 +275,14 @@ const ModelTable: React.FC<Props> = ({ modelList, disabledEdit = false, onModelC
               ? [<></>]
               : [
                   <Button
+                    key="generate"
+                    onClick={() => {
+                      setGenerateModelModalOpen(true);
+                    }}
+                  >
+                    自动生成模型
+                  </Button>,
+                  <Button
                     key="create"
                     type="primary"
                     onClick={() => {
@@ -299,6 +309,15 @@ const ModelTable: React.FC<Props> = ({ modelList, disabledEdit = false, onModelC
           onCancel={() => {
             setIsEditing(false);
             setCreateDataSourceModalOpen(false);
+          }}
+        />
+      )}
+      {generateModelModalOpen && (
+        <GeneratedModelModal
+          open={generateModelModalOpen}
+          onCancel={() => setGenerateModelModalOpen(false)}
+          onSuccess={() => {
+            setGenerateModelModalOpen(false);
           }}
         />
       )}

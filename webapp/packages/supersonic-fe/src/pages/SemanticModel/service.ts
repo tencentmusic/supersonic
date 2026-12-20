@@ -432,6 +432,20 @@ export function createModel(data: any): Promise<any> {
     data,
   });
 }
+
+export function buildModelSchema(data: any): Promise<any> {
+  return request(`${process.env.API_BASE_URL}model/buildModelSchema`, {
+    method: 'POST',
+    data,
+  });
+}
+
+export function createModelBatch(data: any): Promise<any> {
+  return request(`${process.env.API_BASE_URL}model/createModelBatch`, {
+    method: 'POST',
+    data,
+  });
+}
 export function updateModel(data: any): Promise<any> {
   return request(`${process.env.API_BASE_URL}model/updateModel`, {
     method: 'POST',

@@ -131,17 +131,16 @@ public class KnowledgeBaseService {
      * @param natures all words to load
      */
     public void reloadAllData(List<DictWord> natures) {
-        // 1. reload custom knowledge (executed outside lock to avoid long blocking)
-        try {
-            HanlpHelper.reloadCustomDictionary();
-        } catch (Exception e) {
-            log.error("reloadCustomDictionary error", e);
-        }
-
-        // 2. acquire write lock, clear trie and rebuild (short operation)
         lock.writeLock().lock();
         try {
+            // reload custom dictionary reads dictionary files and fills the search trie,
+            // so the trie must be cleared before reloading rather than after
             SearchService.clear();
+            try {
+                HanlpHelper.reloadCustomDictionary();
+            } catch (Exception e) {
+                log.error("reloadCustomDictionary error", e);
+            }
 
             if (CollectionUtils.isNotEmpty(dimValueAliasMap)) {
                 for (Long dimId : dimValueAliasMap.keySet()) {
