@@ -849,3 +849,34 @@ export function deleteLlmConfig(id: number): Promise<any> {
     method: 'DELETE',
   });
 }
+
+export function syncDatasourceTableSchema(data: {
+  databaseId: number;
+  catalog: string;
+  db: string;
+  tables: string[];
+}): Promise<any> {
+  return request(`${process.env.API_BASE_URL}datasourceSchema/sync`, {
+    method: 'POST',
+    data,
+  });
+}
+
+export function getSyncedTableSchemas(databaseId: number): Promise<any> {
+  return request(`${process.env.API_BASE_URL}datasourceSchema/list`, {
+    method: 'GET',
+    params: { databaseId },
+  });
+}
+
+export function getSyncedTableSchemaDetail(id: number): Promise<any> {
+  return request(`${process.env.API_BASE_URL}datasourceSchema/${id}`, {
+    method: 'GET',
+  });
+}
+
+export function deleteSyncedTableSchema(id: number): Promise<any> {
+  return request(`${process.env.API_BASE_URL}datasourceSchema/${id}`, {
+    method: 'DELETE',
+  });
+}
