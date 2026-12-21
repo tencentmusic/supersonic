@@ -505,7 +505,7 @@ CREATE TABLE IF NOT EXISTS s2_mcp_token (
     id SERIAL PRIMARY KEY,
     name varchar(128) NOT NULL,
     token varchar(128) NOT NULL,
-    model_ids text DEFAULT NULL,
+    database_ids text DEFAULT NULL,
     status integer NOT NULL DEFAULT 1,
     created_at timestamp NOT NULL,
     created_by varchar(100) NOT NULL,

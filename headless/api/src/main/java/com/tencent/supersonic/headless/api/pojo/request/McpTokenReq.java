@@ -11,7 +11,7 @@ public class McpTokenReq {
 
     private String name;
 
-    private List<Long> modelIds;
+    private List<Long> databaseIds;
 
     /** 1 enabled, 2 disabled */
     private Integer status;

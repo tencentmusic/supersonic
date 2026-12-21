@@ -9,15 +9,12 @@ import com.tencent.supersonic.common.pojo.exception.InvalidPermissionException;
 import com.tencent.supersonic.headless.api.pojo.request.McpTokenReq;
 import com.tencent.supersonic.headless.api.pojo.response.DatabaseResp;
 import com.tencent.supersonic.headless.api.pojo.response.McpTokenDatasourceResp;
-import com.tencent.supersonic.headless.api.pojo.response.McpTokenModelResp;
 import com.tencent.supersonic.headless.api.pojo.response.McpTokenResp;
-import com.tencent.supersonic.headless.api.pojo.response.ModelResp;
 import com.tencent.supersonic.headless.server.persistence.dataobject.McpTokenDO;
 import com.tencent.supersonic.headless.server.persistence.mapper.McpTokenDOMapper;
 import com.tencent.supersonic.headless.server.pojo.McpTokenContext;
 import com.tencent.supersonic.headless.server.service.DatabaseService;
 import com.tencent.supersonic.headless.server.service.McpTokenService;
-import com.tencent.supersonic.headless.server.service.ModelService;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
@@ -26,10 +23,8 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Date;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 @Slf4j
@@ -41,13 +36,10 @@ public class McpTokenServiceImpl implements McpTokenService {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final McpTokenDOMapper mapper;
-    private final ModelService modelService;
     private final DatabaseService databaseService;
 
-    public McpTokenServiceImpl(McpTokenDOMapper mapper, ModelService modelService,
-            DatabaseService databaseService) {
+    public McpTokenServiceImpl(McpTokenDOMapper mapper, DatabaseService databaseService) {
         this.mapper = mapper;
-        this.modelService = modelService;
         this.databaseService = databaseService;
     }
 
@@ -69,14 +61,14 @@ public class McpTokenServiceImpl implements McpTokenService {
         if (req == null || StringUtils.isBlank(req.getName())) {
             throw new InvalidArgumentException("Token 名称不能为空");
         }
-        if (req.getModelIds() == null || normalizeModelIds(req.getModelIds()).isEmpty()) {
-            throw new InvalidArgumentException("请至少绑定一个模型");
+        if (req.getDatabaseIds() == null || normalizeDatabaseIds(req.getDatabaseIds()).isEmpty()) {
+            throw new InvalidArgumentException("请至少绑定一个数据源");
         }
         Date now = new Date();
         McpTokenDO entity = new McpTokenDO();
         entity.setName(req.getName().trim());
         entity.setToken(generateToken());
-        entity.setModelIds(JSON.toJSONString(normalizeModelIds(req.getModelIds())));
+        entity.setDatabaseIds(JSON.toJSONString(normalizeDatabaseIds(req.getDatabaseIds())));
         entity.setStatus(req.getStatus() == null ? StatusEnum.ONLINE.getCode() : req.getStatus());
         entity.setCreatedAt(now);
         entity.setCreatedBy(user.getName());
@@ -99,8 +91,12 @@ public class McpTokenServiceImpl implements McpTokenService {
             }
             entity.setName(req.getName().trim());
         }
-        if (req.getModelIds() != null) {
-            entity.setModelIds(JSON.toJSONString(normalizeModelIds(req.getModelIds())));
+        if (req.getDatabaseIds() != null) {
+            List<Long> databaseIds = normalizeDatabaseIds(req.getDatabaseIds());
+            if (databaseIds.isEmpty()) {
+                throw new InvalidArgumentException("绑定数据源不能为空");
+            }
+            entity.setDatabaseIds(JSON.toJSONString(databaseIds));
         }
         if (req.getStatus() != null) {
             entity.setStatus(req.getStatus());
@@ -152,16 +148,7 @@ public class McpTokenServiceImpl implements McpTokenService {
         context.setTokenId(entity.getId());
         context.setName(entity.getName());
         context.setUser(entity.getCreatedBy());
-        Set<Long> modelIds = new LinkedHashSet<>(parseModelIds(entity.getModelIds()));
-        context.setModelIds(modelIds);
-        Set<Long> databaseIds = new LinkedHashSet<>();
-        for (Long modelId : modelIds) {
-            ModelResp model = findModel(modelId, entity.getId());
-            if (model != null && model.getDatabaseId() != null) {
-                databaseIds.add(model.getDatabaseId());
-            }
-        }
-        context.setDatabaseIds(databaseIds);
+        context.setDatabaseIds(new LinkedHashSet<>(parseDatabaseIds(entity.getDatabaseIds())));
         return context;
     }
 
@@ -185,27 +172,27 @@ public class McpTokenServiceImpl implements McpTokenService {
         return TOKEN_PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
-    private List<Long> normalizeModelIds(List<Long> modelIds) {
+    private List<Long> normalizeDatabaseIds(List<Long> databaseIds) {
         Set<Long> result = new LinkedHashSet<>();
-        if (modelIds != null) {
-            for (Long modelId : modelIds) {
-                if (modelId != null) {
-                    result.add(modelId);
+        if (databaseIds != null) {
+            for (Long databaseId : databaseIds) {
+                if (databaseId != null) {
+                    result.add(databaseId);
                 }
             }
         }
         return new ArrayList<>(result);
     }
 
-    private List<Long> parseModelIds(String modelIds) {
-        if (StringUtils.isBlank(modelIds)) {
+    private List<Long> parseDatabaseIds(String databaseIds) {
+        if (StringUtils.isBlank(databaseIds)) {
             return new ArrayList<>();
         }
         try {
-            List<Long> parsed = JSON.parseArray(modelIds, Long.class);
+            List<Long> parsed = JSON.parseArray(databaseIds, Long.class);
             return parsed == null ? new ArrayList<>() : parsed;
         } catch (Exception e) {
-            log.warn("failed to parse model ids {}", modelIds, e);
+            log.warn("failed to parse database ids {}", databaseIds, e);
             return new ArrayList<>();
         }
     }
@@ -232,52 +219,29 @@ public class McpTokenServiceImpl implements McpTokenService {
         resp.setUpdatedAt(entity.getUpdatedAt());
         resp.setUpdatedBy(entity.getUpdatedBy());
 
-        List<Long> modelIds = parseModelIds(entity.getModelIds());
-        resp.setModelIds(modelIds);
-        Map<Long, String> databaseNames = new LinkedHashMap<>();
-        for (Long modelId : modelIds) {
-            ModelResp model = findModel(modelId, entity.getId());
-            if (model == null) {
+        List<Long> databaseIds = parseDatabaseIds(entity.getDatabaseIds());
+        resp.setDatabaseIds(databaseIds);
+        for (Long databaseId : databaseIds) {
+            DatabaseResp database = findDatabase(databaseId, entity.getId());
+            if (database == null) {
                 continue;
             }
-            McpTokenModelResp item = new McpTokenModelResp();
-            item.setId(model.getId());
-            item.setName(model.getName());
-            item.setBizName(model.getBizName());
-            item.setDatabaseId(model.getDatabaseId());
-            String databaseName =
-                    databaseNames.computeIfAbsent(model.getDatabaseId(), this::resolveDatabaseName);
-            item.setDatabaseName(databaseName);
-            resp.getModels().add(item);
-        }
-        for (Map.Entry<Long, String> entry : databaseNames.entrySet()) {
-            McpTokenDatasourceResp database = new McpTokenDatasourceResp();
-            database.setId(entry.getKey());
-            database.setName(entry.getValue());
-            resp.getDatabases().add(database);
-            resp.getDatabaseIds().add(entry.getKey());
+            McpTokenDatasourceResp item = new McpTokenDatasourceResp();
+            item.setId(databaseId);
+            item.setName(database.getName());
+            resp.getDatabases().add(item);
         }
         return resp;
     }
 
-    private ModelResp findModel(Long modelId, Long tokenId) {
-        try {
-            return modelService.getModel(modelId);
-        } catch (Exception e) {
-            log.warn("failed to resolve model {} of mcp token {}", modelId, tokenId, e);
-            return null;
-        }
-    }
-
-    private String resolveDatabaseName(Long databaseId) {
+    private DatabaseResp findDatabase(Long databaseId, Long tokenId) {
         if (databaseId == null) {
             return null;
         }
         try {
-            DatabaseResp database = databaseService.getDatabase(databaseId);
-            return database == null ? null : database.getName();
+            return databaseService.getDatabase(databaseId);
         } catch (Exception e) {
-            log.warn("failed to resolve database {} of mcp token", databaseId, e);
+            log.warn("failed to resolve database {} of mcp token {}", databaseId, tokenId, e);
             return null;
         }
     }
