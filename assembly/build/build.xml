@@ -36,6 +36,7 @@
         <dependencySet>
             <outputDirectory>lib</outputDirectory>
             <useProjectArtifact>false</useProjectArtifact>
+            <scope>runtime</scope>
         </dependencySet>
     </dependencySets>
 </assembly>
