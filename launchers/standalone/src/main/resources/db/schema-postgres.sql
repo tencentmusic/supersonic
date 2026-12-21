@@ -501,3 +501,31 @@ CREATE TABLE IF NOT EXISTS s2_user (
     last_login timestamp NULL,
     UNIQUE(name)
 );
+CREATE TABLE IF NOT EXISTS s2_mcp_token (
+    id SERIAL PRIMARY KEY,
+    name varchar(128) NOT NULL,
+    token varchar(128) NOT NULL,
+    model_ids text DEFAULT NULL,
+    status integer NOT NULL DEFAULT 1,
+    created_at timestamp NOT NULL,
+    created_by varchar(100) NOT NULL,
+    updated_at timestamp NOT NULL,
+    updated_by varchar(100) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS s2_datasource_table_schema (
+    id SERIAL PRIMARY KEY,
+    database_id bigint NOT NULL,
+    catalog_name varchar(255) NOT NULL DEFAULT '',
+    db_name varchar(255) NOT NULL,
+    table_name varchar(255) NOT NULL,
+    column_defs text DEFAULT NULL,
+    column_count integer NOT NULL DEFAULT 0,
+    synced_at timestamp NOT NULL,
+    synced_by varchar(100) NOT NULL,
+    created_at timestamp NOT NULL,
+    created_by varchar(100) NOT NULL,
+    updated_at timestamp NOT NULL,
+    updated_by varchar(100) NOT NULL,
+    CONSTRAINT uk_datasource_table_schema UNIQUE (database_id, catalog_name, db_name, table_name)
+);

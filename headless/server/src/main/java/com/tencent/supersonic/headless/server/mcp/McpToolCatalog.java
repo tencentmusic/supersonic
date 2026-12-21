@@ -1,0 +1,140 @@
+package com.tencent.supersonic.headless.server.mcp;
+
+import io.modelcontextprotocol.spec.McpSchema.JsonSchema;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Tool definitions exposed by the MCP server. */
+public final class McpToolCatalog {
+
+    public record ToolDef(String name, String description, JsonSchema inputSchema) {}
+
+    private static final Map<String, Object> DB_PROP =
+            Map.of("type", "integer", "description", "数据源/数据库连接 ID");
+
+    private static final Map<String, Object> PAYLOAD_PROP = Map.of("type", "object", "description",
+            "请求载荷，字段与 Headless BI 对应的模型/指标/维度/关系定义一致", "additionalProperties", true);
+
+    private static final Map<String, Object> CHANGES_PROP =
+            Map.of("type", "object", "description", "需要更新的字段集合", "additionalProperties", true);
+
+    private static final Map<String, Object> MODEL_ID_PROP =
+            Map.of("type", "integer", "description", "模型 ID");
+
+    private static final Map<String, Object> STATUS_PROP =
+            Map.of("type", List.of("integer", "string"), "description", "状态：ONLINE/OFFLINE 或 1/2");
+
+    private McpToolCatalog() {}
+
+    public static List<ToolDef> tools() {
+        List<ToolDef> tools = new ArrayList<>();
+        tools.add(new ToolDef("list_datasources", "列出当前 token 可访问的数据源（数据库连接）",
+                schema(Map.of(), List.of())));
+        tools.add(
+                new ToolDef("get_datasource_metadata",
+                        "查看数据源下的语义元数据：模型（含字段/指标/维度）、指标、维度或模型关系；可按名称/关键词过滤", schema(
+                                mapOf("databaseId", DB_PROP, "entity",
+                                        Map.of("type", "string", "enum",
+                                                List.of("MODEL", "METRIC", "DIMENSION",
+                                                        "MODEL_RELA"),
+                                                "description", "可选，元数据类型"),
+                                        "name",
+                                        Map.of("type", "string", "description",
+                                                "可选，按名称或 bizName 过滤"),
+                                        "keyword",
+                                        Map.of("type", "string", "description", "可选，模糊过滤关键词"),
+                                        "modelId", Map.of("type", "integer", "description",
+                                                "可选，仅查看某个模型下的指标/维度")),
+                                List.of("databaseId"))));
+        tools.add(new ToolDef("preview_model_build",
+                "根据表或 SQL 预览自动生成的模型（不改数据库），支持 name/bizName/sql/table/tables/db",
+                schema(mapOf("databaseId", DB_PROP, "payload", PAYLOAD_PROP),
+                        List.of("databaseId", "payload"))));
+        tools.add(new ToolDef("create_model",
+                "创建模型：payload 可提供 name/bizName/description/domainId/sql/table/tables 或完整 modelDetail",
+                schema(mapOf("databaseId", DB_PROP, "payload", PAYLOAD_PROP),
+                        List.of("databaseId", "payload"))));
+        tools.add(new ToolDef("update_model",
+                "更新模型：changes 可包含 name/bizName/description/filterSql/modelDetail/fields/sql/table/status",
+                schema(mapOf("databaseId", DB_PROP, "modelId", MODEL_ID_PROP, "changes",
+                        CHANGES_PROP), List.of("databaseId", "modelId", "changes"))));
+        tools.add(new ToolDef("delete_model", "删除模型（级联删除其下指标和维度）",
+                schema(mapOf("databaseId", DB_PROP, "modelId", MODEL_ID_PROP),
+                        List.of("databaseId", "modelId"))));
+        tools.add(new ToolDef("update_model_status", "批量更新模型状态：status 支持 ONLINE/OFFLINE 或 1/2",
+                schema(mapOf("databaseId", DB_PROP, "modelIds",
+                        Map.of("type", "array", "items", Map.of("type", "integer")), "status",
+                        STATUS_PROP), List.of("databaseId", "modelIds", "status"))));
+        tools.add(new ToolDef("create_metric",
+                "在指定模型下创建指标：payload 支持 name/bizName/description/expr/defaultAgg/agg、metricDefineType 及定义参数、alias/aliases",
+                schema(mapOf("databaseId", DB_PROP, "modelId", MODEL_ID_PROP, "payload",
+                        PAYLOAD_PROP), List.of("databaseId", "modelId", "payload"))));
+        tools.add(new ToolDef("update_metric",
+                "更新指标：changes 可包含 name/bizName/description/expr/defaultAgg/agg/alias 等",
+                schema(mapOf("databaseId", DB_PROP, "metricId",
+                        Map.of("type", "integer", "description", "指标 ID"), "changes", CHANGES_PROP),
+                        List.of("databaseId", "metricId", "changes"))));
+        tools.add(new ToolDef("delete_metric", "删除指标",
+                schema(mapOf("databaseId", DB_PROP, "metricId",
+                        Map.of("type", "integer", "description", "指标 ID")),
+                        List.of("databaseId", "metricId"))));
+        tools.add(new ToolDef("update_metric_status", "更新指标状态（ONLINE/OFFLINE 或 1/2）",
+                schema(mapOf("databaseId", DB_PROP, "metricIds",
+                        Map.of("type", "array", "items", Map.of("type", "integer")), "status",
+                        STATUS_PROP), List.of("databaseId", "metricIds", "status"))));
+        tools.add(new ToolDef("create_dimension",
+                "在指定模型下创建维度：payload 支持 name/bizName/expr/type/semanticType/dataType/alias/dimValueMaps 等",
+                schema(mapOf("databaseId", DB_PROP, "modelId", MODEL_ID_PROP, "payload",
+                        PAYLOAD_PROP), List.of("databaseId", "modelId", "payload"))));
+        tools.add(new ToolDef("update_dimension",
+                "更新维度：changes 可包含 name/bizName/description/expr/type/semanticType/alias/dimValueMaps 等",
+                schema(mapOf("databaseId", DB_PROP, "dimensionId",
+                        Map.of("type", "integer", "description", "维度 ID"), "changes", CHANGES_PROP),
+                        List.of("databaseId", "dimensionId", "changes"))));
+        tools.add(new ToolDef("delete_dimension", "删除维度",
+                schema(mapOf("databaseId", DB_PROP, "dimensionId",
+                        Map.of("type", "integer", "description", "维度 ID")),
+                        List.of("databaseId", "dimensionId"))));
+        tools.add(new ToolDef("update_dimension_status", "更新维度状态（ONLINE/OFFLINE 或 1/2）",
+                schema(mapOf("databaseId", DB_PROP, "dimensionIds",
+                        Map.of("type", "array", "items", Map.of("type", "integer")), "status",
+                        STATUS_PROP), List.of("databaseId", "dimensionIds", "status"))));
+        tools.add(new ToolDef("create_model_relation",
+                "创建模型关系：payload 包含 fromModelId/toModelId/joinType/joinConditions/domainId；也支持 fromModelName/toModelName",
+                schema(mapOf("databaseId", DB_PROP, "payload", PAYLOAD_PROP),
+                        List.of("databaseId", "payload"))));
+        tools.add(new ToolDef("update_model_relation",
+                "更新模型关系：payload 包含 id 及需要修改的 joinType/joinConditions 等",
+                schema(mapOf("databaseId", DB_PROP, "payload", PAYLOAD_PROP),
+                        List.of("databaseId", "payload"))));
+        tools.add(new ToolDef("delete_model_relation", "删除模型关系",
+                schema(mapOf("databaseId", DB_PROP, "relationId",
+                        Map.of("type", "integer", "description", "模型关系 ID")),
+                        List.of("databaseId", "relationId"))));
+        tools.add(new ToolDef("list_table_schemas",
+                "列出已同步到本地的数据源表结构摘要，可按数据源与关键词过滤；未同步的表不可见，需先在数据源界面同步",
+                schema(mapOf("databaseId",
+                        Map.of("type", "integer", "description", "可选，数据源/数据库连接 ID"), "keyword",
+                        Map.of("type", "string", "description", "可选，按库名或表名模糊过滤")), List.of())));
+        tools.add(new ToolDef("get_table_schema", "查看某张已同步表的列结构（列名、数据类型、注释等）；未同步的表返回提示先同步", schema(
+                mapOf("databaseId", DB_PROP, "db", Map.of("type", "string", "description", "库名"),
+                        "table", Map.of("type", "string", "description", "表名")),
+                List.of("databaseId", "db", "table"))));
+        return tools;
+    }
+
+    private static JsonSchema schema(Map<String, Object> properties, List<String> required) {
+        return new JsonSchema("object", properties, required, true, null, null);
+    }
+
+    private static Map<String, Object> mapOf(Object... pairs) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        for (int i = 0; i + 1 < pairs.length; i += 2) {
+            map.put(String.valueOf(pairs[i]), pairs[i + 1]);
+        }
+        return map;
+    }
+}

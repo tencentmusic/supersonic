@@ -86,6 +86,7 @@
         <grpc.version>1.83.0</grpc.version>
         <protobuf.version>3.25.9</protobuf.version>
         <qdrant.client.version>1.19.0</qdrant.client.version>
+        <mcp.sdk.version>0.17.2</mcp.sdk.version>
     </properties>
 
     <dependencyManagement>
@@ -242,6 +243,11 @@
                 <groupId>com.google.protobuf</groupId>
                 <artifactId>protobuf-java</artifactId>
                 <version>${protobuf.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.modelcontextprotocol.sdk</groupId>
+                <artifactId>mcp</artifactId>
+                <version>${mcp.sdk.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
