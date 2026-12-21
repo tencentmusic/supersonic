@@ -28,10 +28,6 @@ public class McpTokenContext {
         return databaseId != null && databaseIds.contains(databaseId);
     }
 
-    public boolean hasAnyDatabase() {
-        return !databaseIds.isEmpty();
-    }
-
     public Set<Long> getModelIds() {
         return modelIds == null ? Collections.emptySet() : modelIds;
     }

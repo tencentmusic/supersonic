@@ -15,7 +15,7 @@ type Props = {};
 const DatabaseTable: React.FC<Props> = ({}) => {
   const [createModalVisible, setCreateModalVisible] = useState<boolean>(false);
   const [databaseItem, setDatabaseItem] = useState<ISemantic.IDatabaseItem>();
-  const [syncDatabase, setSyncDatabase] = useState<any>(null);
+  const [syncDatabase, setSyncDatabase] = useState<ISemantic.IDatabaseItem | null>(null);
   const [dataBaseList, setDataBaseList] = useState<any[]>([]);
 
   const actionRef = useRef<ActionType>();

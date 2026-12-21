@@ -8,6 +8,7 @@ import com.tencent.supersonic.common.pojo.exception.InvalidArgumentException;
 import com.tencent.supersonic.common.pojo.exception.InvalidPermissionException;
 import com.tencent.supersonic.headless.api.pojo.request.McpTokenReq;
 import com.tencent.supersonic.headless.api.pojo.response.DatabaseResp;
+import com.tencent.supersonic.headless.api.pojo.response.McpTokenDatasourceResp;
 import com.tencent.supersonic.headless.api.pojo.response.McpTokenModelResp;
 import com.tencent.supersonic.headless.api.pojo.response.McpTokenResp;
 import com.tencent.supersonic.headless.api.pojo.response.ModelResp;
@@ -67,6 +68,9 @@ public class McpTokenServiceImpl implements McpTokenService {
         requireAdmin(user);
         if (req == null || StringUtils.isBlank(req.getName())) {
             throw new InvalidArgumentException("Token 名称不能为空");
+        }
+        if (req.getModelIds() == null || normalizeModelIds(req.getModelIds()).isEmpty()) {
+            throw new InvalidArgumentException("请至少绑定一个模型");
         }
         Date now = new Date();
         McpTokenDO entity = new McpTokenDO();
@@ -152,13 +156,9 @@ public class McpTokenServiceImpl implements McpTokenService {
         context.setModelIds(modelIds);
         Set<Long> databaseIds = new LinkedHashSet<>();
         for (Long modelId : modelIds) {
-            try {
-                ModelResp model = modelService.getModel(modelId);
-                if (model != null && model.getDatabaseId() != null) {
-                    databaseIds.add(model.getDatabaseId());
-                }
-            } catch (Exception e) {
-                log.warn("failed to resolve model {} of mcp token {}", modelId, entity.getId(), e);
+            ModelResp model = findModel(modelId, entity.getId());
+            if (model != null && model.getDatabaseId() != null) {
+                databaseIds.add(model.getDatabaseId());
             }
         }
         context.setDatabaseIds(databaseIds);
@@ -236,12 +236,7 @@ public class McpTokenServiceImpl implements McpTokenService {
         resp.setModelIds(modelIds);
         Map<Long, String> databaseNames = new LinkedHashMap<>();
         for (Long modelId : modelIds) {
-            ModelResp model = null;
-            try {
-                model = modelService.getModel(modelId);
-            } catch (Exception e) {
-                log.warn("failed to resolve model {} of mcp token {}", modelId, entity.getId(), e);
-            }
+            ModelResp model = findModel(modelId, entity.getId());
             if (model == null) {
                 continue;
             }
@@ -256,13 +251,22 @@ public class McpTokenServiceImpl implements McpTokenService {
             resp.getModels().add(item);
         }
         for (Map.Entry<Long, String> entry : databaseNames.entrySet()) {
-            McpTokenModelResp database = new McpTokenModelResp();
+            McpTokenDatasourceResp database = new McpTokenDatasourceResp();
             database.setId(entry.getKey());
             database.setName(entry.getValue());
             resp.getDatabases().add(database);
             resp.getDatabaseIds().add(entry.getKey());
         }
         return resp;
+    }
+
+    private ModelResp findModel(Long modelId, Long tokenId) {
+        try {
+            return modelService.getModel(modelId);
+        } catch (Exception e) {
+            log.warn("failed to resolve model {} of mcp token {}", modelId, tokenId, e);
+            return null;
+        }
     }
 
     private String resolveDatabaseName(Long databaseId) {

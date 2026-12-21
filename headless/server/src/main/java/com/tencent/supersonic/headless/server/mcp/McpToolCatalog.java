@@ -24,6 +24,15 @@ public final class McpToolCatalog {
     private static final Map<String, Object> MODEL_ID_PROP =
             Map.of("type", "integer", "description", "模型 ID");
 
+    private static final Map<String, Object> METRIC_ID_PROP =
+            Map.of("type", "integer", "description", "指标 ID");
+
+    private static final Map<String, Object> DIMENSION_ID_PROP =
+            Map.of("type", "integer", "description", "维度 ID");
+
+    private static final Map<String, Object> RELATION_ID_PROP =
+            Map.of("type", "integer", "description", "模型关系 ID");
+
     private static final Map<String, Object> STATUS_PROP =
             Map.of("type", List.of("integer", "string"), "description", "状态：ONLINE/OFFLINE 或 1/2");
 
@@ -78,8 +87,7 @@ public final class McpToolCatalog {
                         Map.of("type", "integer", "description", "指标 ID"), "changes", CHANGES_PROP),
                         List.of("databaseId", "metricId", "changes"))));
         tools.add(new ToolDef("delete_metric", "删除指标",
-                schema(mapOf("databaseId", DB_PROP, "metricId",
-                        Map.of("type", "integer", "description", "指标 ID")),
+                schema(mapOf("databaseId", DB_PROP, "metricId", METRIC_ID_PROP),
                         List.of("databaseId", "metricId"))));
         tools.add(new ToolDef("update_metric_status", "更新指标状态（ONLINE/OFFLINE 或 1/2）",
                 schema(mapOf("databaseId", DB_PROP, "metricIds",
@@ -95,8 +103,7 @@ public final class McpToolCatalog {
                         Map.of("type", "integer", "description", "维度 ID"), "changes", CHANGES_PROP),
                         List.of("databaseId", "dimensionId", "changes"))));
         tools.add(new ToolDef("delete_dimension", "删除维度",
-                schema(mapOf("databaseId", DB_PROP, "dimensionId",
-                        Map.of("type", "integer", "description", "维度 ID")),
+                schema(mapOf("databaseId", DB_PROP, "dimensionId", DIMENSION_ID_PROP),
                         List.of("databaseId", "dimensionId"))));
         tools.add(new ToolDef("update_dimension_status", "更新维度状态（ONLINE/OFFLINE 或 1/2）",
                 schema(mapOf("databaseId", DB_PROP, "dimensionIds",
@@ -111,8 +118,7 @@ public final class McpToolCatalog {
                 schema(mapOf("databaseId", DB_PROP, "payload", PAYLOAD_PROP),
                         List.of("databaseId", "payload"))));
         tools.add(new ToolDef("delete_model_relation", "删除模型关系",
-                schema(mapOf("databaseId", DB_PROP, "relationId",
-                        Map.of("type", "integer", "description", "模型关系 ID")),
+                schema(mapOf("databaseId", DB_PROP, "relationId", RELATION_ID_PROP),
                         List.of("databaseId", "relationId"))));
         tools.add(new ToolDef("list_table_schemas",
                 "列出已同步到本地的数据源表结构摘要，可按数据源与关键词过滤；未同步的表不可见，需先在数据源界面同步",

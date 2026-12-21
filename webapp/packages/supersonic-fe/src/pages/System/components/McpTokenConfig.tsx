@@ -28,24 +28,16 @@ const McpTokenConfig: React.FC = () => {
   const [form] = Form.useForm();
   const selectedModelIds: number[] = Form.useWatch('modelIds', form) || [];
 
-  const modelDatasourceMap = useMemo(() => {
-    const map: Record<number, string> = {};
+  const { modelDatasourceMap, modelNameMap } = useMemo(() => {
+    const datasourceByModelId: Record<number, string> = {};
+    const nameByModelId: Record<number, string> = {};
     modelGroups.forEach((group) => {
       group.options.forEach((option) => {
-        map[option.value] = group.label;
+        datasourceByModelId[option.value] = group.label;
+        nameByModelId[option.value] = option.label;
       });
     });
-    return map;
-  }, [modelGroups]);
-
-  const modelNameMap = useMemo(() => {
-    const map: Record<number, string> = {};
-    modelGroups.forEach((group) => {
-      group.options.forEach((option) => {
-        map[option.value] = option.label;
-      });
-    });
-    return map;
+    return { modelDatasourceMap: datasourceByModelId, modelNameMap: nameByModelId };
   }, [modelGroups]);
 
   const derivedDatasources = useMemo(() => {

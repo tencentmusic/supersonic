@@ -3,6 +3,7 @@ package com.tencent.supersonic.headless.server.mcp;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tencent.supersonic.common.pojo.User;
+import com.tencent.supersonic.common.pojo.enums.StatusEnum;
 import com.tencent.supersonic.common.pojo.exception.InvalidArgumentException;
 import com.tencent.supersonic.common.pojo.exception.InvalidPermissionException;
 import com.tencent.supersonic.headless.api.pojo.response.DatabaseResp;
@@ -11,7 +12,6 @@ import com.tencent.supersonic.headless.api.pojo.response.DatasourceModelMetadata
 import com.tencent.supersonic.headless.api.pojo.response.DatasourceRelationMetadata;
 import com.tencent.supersonic.headless.api.pojo.response.DatasourceTableSchemaResp;
 import com.tencent.supersonic.headless.server.pojo.McpTokenContext;
-import com.tencent.supersonic.headless.server.service.DatabaseService;
 import com.tencent.supersonic.headless.server.service.DatasourceMetadataService;
 import com.tencent.supersonic.headless.server.service.DatasourceTableSchemaService;
 import lombok.extern.slf4j.Slf4j;
@@ -32,15 +32,12 @@ public class McpToolExecutor {
 
     private final DatasourceMetadataService datasourceMetadataService;
     private final DatasourceTableSchemaService tableSchemaService;
-    private final DatabaseService databaseService;
     private final ObjectMapper objectMapper;
 
     public McpToolExecutor(DatasourceMetadataService datasourceMetadataService,
-            DatasourceTableSchemaService tableSchemaService, DatabaseService databaseService,
-            ObjectMapper objectMapper) {
+            DatasourceTableSchemaService tableSchemaService, ObjectMapper objectMapper) {
         this.datasourceMetadataService = datasourceMetadataService;
         this.tableSchemaService = tableSchemaService;
-        this.databaseService = databaseService;
         this.objectMapper = objectMapper;
     }
 
@@ -119,10 +116,14 @@ public class McpToolExecutor {
         Long databaseId = requireDatabaseInScope(args, context);
         DatasourceMetadataResp metadata =
                 datasourceMetadataService.getMetadata(databaseId, mcpUser(context));
+        Long modelId = longValue(args.get("modelId"));
+        if (modelId != null) {
+            requireModelInScope(modelId, context);
+        }
         filterByTokenScope(metadata, context);
         Map<String, Object> json = toMap(metadata);
         return filterMetadata(json, stringValue(args.get("entity")), stringValue(args.get("name")),
-                stringValue(args.get("keyword")), longValue(args.get("modelId")));
+                stringValue(args.get("keyword")), modelId);
     }
 
     private Object previewModelBuild(Map<String, Object> args, McpTokenContext context) {
@@ -191,8 +192,7 @@ public class McpToolExecutor {
     private Object updateMetric(Map<String, Object> args, McpTokenContext context) {
         Long databaseId = requireDatabaseInScope(args, context);
         Long metricId = requireNonNull(longValue(args.get("metricId")), "缺少参数 metricId");
-        requireModelOwnership(databaseId, findOwnerModelOfMetric(databaseId, metricId, context),
-                context);
+        requireModelInScope(findOwnerModelOfMetric(databaseId, metricId, context), context);
         try {
             return datasourceMetadataService.updateMetric(databaseId, metricId,
                     mapValue(args, "changes"), mcpUser(context));
@@ -204,8 +204,7 @@ public class McpToolExecutor {
     private Object deleteMetric(Map<String, Object> args, McpTokenContext context) {
         Long databaseId = requireDatabaseInScope(args, context);
         Long metricId = requireNonNull(longValue(args.get("metricId")), "缺少参数 metricId");
-        requireModelOwnership(databaseId, findOwnerModelOfMetric(databaseId, metricId, context),
-                context);
+        requireModelInScope(findOwnerModelOfMetric(databaseId, metricId, context), context);
         try {
             datasourceMetadataService.deleteMetric(databaseId, metricId, mcpUser(context));
         } catch (Exception e) {
@@ -221,8 +220,7 @@ public class McpToolExecutor {
             throw new InvalidArgumentException("缺少参数 metricIds");
         }
         for (Long metricId : metricIds) {
-            requireModelOwnership(databaseId, findOwnerModelOfMetric(databaseId, metricId, context),
-                    context);
+            requireModelInScope(findOwnerModelOfMetric(databaseId, metricId, context), context);
         }
         datasourceMetadataService.updateMetricStatus(databaseId, metricIds,
                 normalizeStatus(args.get("status")), mcpUser(context));
@@ -243,8 +241,7 @@ public class McpToolExecutor {
     private Object updateDimension(Map<String, Object> args, McpTokenContext context) {
         Long databaseId = requireDatabaseInScope(args, context);
         Long dimensionId = requireNonNull(longValue(args.get("dimensionId")), "缺少参数 dimensionId");
-        requireModelOwnership(databaseId,
-                findOwnerModelOfDimension(databaseId, dimensionId, context), context);
+        requireModelInScope(findOwnerModelOfDimension(databaseId, dimensionId, context), context);
         try {
             datasourceMetadataService.updateDimension(databaseId, dimensionId,
                     mapValue(args, "changes"), mcpUser(context));
@@ -257,8 +254,7 @@ public class McpToolExecutor {
     private Object deleteDimension(Map<String, Object> args, McpTokenContext context) {
         Long databaseId = requireDatabaseInScope(args, context);
         Long dimensionId = requireNonNull(longValue(args.get("dimensionId")), "缺少参数 dimensionId");
-        requireModelOwnership(databaseId,
-                findOwnerModelOfDimension(databaseId, dimensionId, context), context);
+        requireModelInScope(findOwnerModelOfDimension(databaseId, dimensionId, context), context);
         datasourceMetadataService.deleteDimension(databaseId, dimensionId, mcpUser(context));
         return true;
     }
@@ -270,8 +266,8 @@ public class McpToolExecutor {
             throw new InvalidArgumentException("缺少参数 dimensionIds");
         }
         for (Long dimensionId : dimensionIds) {
-            requireModelOwnership(databaseId,
-                    findOwnerModelOfDimension(databaseId, dimensionId, context), context);
+            requireModelInScope(findOwnerModelOfDimension(databaseId, dimensionId, context),
+                    context);
         }
         datasourceMetadataService.updateDimensionStatus(databaseId, dimensionIds,
                 normalizeStatus(args.get("status")), mcpUser(context));
@@ -299,8 +295,8 @@ public class McpToolExecutor {
         DatasourceMetadataResp metadata =
                 datasourceMetadataService.getMetadata(databaseId, mcpUser(context));
         DatasourceRelationMetadata relation = findRelation(metadata, relationId);
-        requireModelOwnership(databaseId, relation.getFromModelId(), context);
-        requireModelOwnership(databaseId, relation.getToModelId(), context);
+        requireModelInScope(relation.getFromModelId(), context);
+        requireModelInScope(relation.getToModelId(), context);
         if (payload.get("fromModelId") != null) {
             requireModelInScope(longValue(payload.get("fromModelId")), context);
         }
@@ -316,8 +312,8 @@ public class McpToolExecutor {
         DatasourceMetadataResp metadata =
                 datasourceMetadataService.getMetadata(databaseId, mcpUser(context));
         DatasourceRelationMetadata relation = findRelation(metadata, relationId);
-        requireModelOwnership(databaseId, relation.getFromModelId(), context);
-        requireModelOwnership(databaseId, relation.getToModelId(), context);
+        requireModelInScope(relation.getFromModelId(), context);
+        requireModelInScope(relation.getToModelId(), context);
         datasourceMetadataService.deleteRelation(databaseId, relationId, mcpUser(context));
         return true;
     }
@@ -456,8 +452,8 @@ public class McpToolExecutor {
             return true;
         }
         List<String> exactFields = new ArrayList<>();
-        exactFields.add(asString(obj.get("name")));
-        exactFields.add(asString(obj.get("bizName")));
+        exactFields.add(stringValue(obj.get("name")));
+        exactFields.add(stringValue(obj.get("bizName")));
         for (String needle : needles) {
             for (String field : exactFields) {
                 if (field != null && field.equalsIgnoreCase(needle)) {
@@ -466,8 +462,8 @@ public class McpToolExecutor {
             }
         }
         List<String> fuzzyFields = new ArrayList<>(exactFields);
-        fuzzyFields.add(asString(obj.get("fromModelName")));
-        fuzzyFields.add(asString(obj.get("toModelName")));
+        fuzzyFields.add(stringValue(obj.get("fromModelName")));
+        fuzzyFields.add(stringValue(obj.get("toModelName")));
         for (String needle : needles) {
             String lower = needle.toLowerCase();
             for (String field : fuzzyFields) {
@@ -512,10 +508,6 @@ public class McpToolExecutor {
             }
         }
         throw new InvalidArgumentException("模型关系不存在或不属于当前数据源: " + relationId);
-    }
-
-    private void requireModelOwnership(Long databaseId, Long modelId, McpTokenContext context) {
-        requireModelInScope(modelId, context);
     }
 
     private Long resolveModelId(Object modelIdValue, Object modelNameValue,
@@ -571,18 +563,21 @@ public class McpToolExecutor {
 
     private Integer normalizeStatus(Object value) {
         if (value instanceof Boolean bool) {
-            return bool ? 1 : 2;
+            return bool ? StatusEnum.ONLINE.getCode() : StatusEnum.OFFLINE.getCode();
         }
         if (value instanceof Number number) {
             return number.intValue();
         }
+        if (value == null) {
+            throw new InvalidArgumentException("缺少参数 status");
+        }
         String text = String.valueOf(value).trim();
         String upper = text.toUpperCase();
         if (List.of("ONLINE", "1", "上线", "发布", "启用").contains(upper)) {
-            return 1;
+            return StatusEnum.ONLINE.getCode();
         }
         if (List.of("OFFLINE", "2", "下线", "停用").contains(upper)) {
-            return 2;
+            return StatusEnum.OFFLINE.getCode();
         }
         return Integer.parseInt(text);
     }
@@ -648,10 +643,6 @@ public class McpToolExecutor {
     }
 
     private String stringValue(Object value) {
-        return value == null ? null : String.valueOf(value);
-    }
-
-    private String asString(Object value) {
         return value == null ? null : String.valueOf(value);
     }
 

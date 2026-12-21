@@ -571,7 +571,8 @@ CREATE TABLE IF NOT EXISTS `s2_mcp_token` (
    `created_by` varchar(100) NOT NULL,
    `updated_at` TIMESTAMP NOT NULL,
    `updated_by` varchar(100) NOT NULL,
-   PRIMARY KEY (`id`)
+   PRIMARY KEY (`id`),
+   CONSTRAINT uk_mcp_token UNIQUE (`token`)
 );
 COMMENT ON TABLE s2_mcp_token IS 'mcp token table';
 

@@ -510,7 +510,8 @@ CREATE TABLE IF NOT EXISTS s2_mcp_token (
     created_at timestamp NOT NULL,
     created_by varchar(100) NOT NULL,
     updated_at timestamp NOT NULL,
-    updated_by varchar(100) NOT NULL
+    updated_by varchar(100) NOT NULL,
+    CONSTRAINT uk_mcp_token UNIQUE (token)
 );
 
 CREATE TABLE IF NOT EXISTS s2_datasource_table_schema (

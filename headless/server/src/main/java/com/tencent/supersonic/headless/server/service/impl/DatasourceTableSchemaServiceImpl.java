@@ -4,6 +4,7 @@ import com.alibaba.fastjson.JSON;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.tencent.supersonic.common.pojo.User;
 import com.tencent.supersonic.common.pojo.exception.InvalidArgumentException;
+import com.tencent.supersonic.common.pojo.exception.InvalidPermissionException;
 import com.tencent.supersonic.headless.api.pojo.DBColumn;
 import com.tencent.supersonic.headless.api.pojo.request.DatasourceTableSchemaSyncReq;
 import com.tencent.supersonic.headless.api.pojo.response.DatabaseResp;
@@ -17,6 +18,7 @@ import com.tencent.supersonic.headless.server.service.DatasourceTableSchemaServi
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -44,6 +46,7 @@ public class DatasourceTableSchemaServiceImpl implements DatasourceTableSchemaSe
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public List<DatasourceTableSchemaResp> sync(DatasourceTableSchemaSyncReq req, User user) {
         if (req == null || req.getDatabaseId() == null) {
             throw new InvalidArgumentException("数据源ID不能为空");
@@ -116,7 +119,7 @@ public class DatasourceTableSchemaServiceImpl implements DatasourceTableSchemaSe
         if (databaseId == null) {
             throw new InvalidArgumentException("数据源ID不能为空");
         }
-        datasourceMetadataService.getMetadata(databaseId, user);
+        requireReadPermission(databaseId, user);
         return listScoped(Collections.singleton(databaseId), databaseId, null);
     }
 
@@ -129,7 +132,7 @@ public class DatasourceTableSchemaServiceImpl implements DatasourceTableSchemaSe
         if (entity == null) {
             throw new InvalidArgumentException("已同步表结构不存在: " + id);
         }
-        datasourceMetadataService.getMetadata(entity.getDatabaseId(), user);
+        requireReadPermission(entity.getDatabaseId(), user);
         return toResp(entity, true);
     }
 
@@ -186,6 +189,15 @@ public class DatasourceTableSchemaServiceImpl implements DatasourceTableSchemaSe
             entity = findAnyCatalog(databaseId, db.trim(), table.trim());
         }
         return entity == null ? null : toResp(entity, true);
+    }
+
+    private void requireReadPermission(Long databaseId, User user) {
+        boolean allowed = databaseService.getDatabaseList(user).stream()
+                .anyMatch(database -> Objects.equals(database.getId(), databaseId)
+                        && database.isHasUsePermission());
+        if (!allowed) {
+            throw new InvalidPermissionException("无权限访问数据源: " + databaseId);
+        }
     }
 
     private DatasourceTableSchemaDO findAnyCatalog(Long databaseId, String db, String table) {

@@ -25,7 +25,7 @@ public class McpTokenResp {
 
     private List<Long> databaseIds = new ArrayList<>();
 
-    private List<McpTokenModelResp> databases = new ArrayList<>();
+    private List<McpTokenDatasourceResp> databases = new ArrayList<>();
 
     /** 1 enabled, 2 disabled */
     private Integer status;

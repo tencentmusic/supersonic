@@ -12,6 +12,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 
 import java.io.IOException;
+import java.io.PrintWriter;
 
 /** Authenticates MCP requests with the {@code Authorization: Bearer <token>} header. */
 @Slf4j
@@ -20,6 +21,9 @@ public class McpAuthFilter implements Filter {
     public static final String CONTEXT_ATTRIBUTE = "mcpTokenContext";
 
     private static final String BEARER_PREFIX = "Bearer ";
+
+    private static final String UNAUTHORIZED_BODY =
+            "{\"error\":\"unauthorized\",\"message\":\"MCP token 缺失、无效或已停用\"}";
 
     private final McpTokenService mcpTokenService;
 
@@ -44,9 +48,9 @@ public class McpAuthFilter implements Filter {
         if (context == null) {
             httpResponse.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
             httpResponse.setContentType("application/json;charset=UTF-8");
-            httpResponse.getWriter()
-                    .write("{\"error\":\"unauthorized\",\"message\":\"MCP token 缺失、无效或已停用\"}");
-            httpResponse.getWriter().flush();
+            PrintWriter writer = httpResponse.getWriter();
+            writer.write(UNAUTHORIZED_BODY);
+            writer.flush();
             return;
         }
         httpRequest.setAttribute(CONTEXT_ATTRIBUTE, context);
@@ -63,9 +67,10 @@ public class McpAuthFilter implements Filter {
             return null;
         }
         String value = header.trim();
-        if (value.regionMatches(true, 0, BEARER_PREFIX, 0, BEARER_PREFIX.length())) {
-            value = value.substring(BEARER_PREFIX.length()).trim();
+        if (!value.regionMatches(true, 0, BEARER_PREFIX, 0, BEARER_PREFIX.length())) {
+            return null;
         }
+        value = value.substring(BEARER_PREFIX.length()).trim();
         return value.isEmpty() ? null : value;
     }
 }

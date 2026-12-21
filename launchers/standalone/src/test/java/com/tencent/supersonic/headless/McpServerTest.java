@@ -102,6 +102,11 @@ public class McpServerTest extends BaseApplication {
         cleanups.clear();
     }
 
+    private String jwtFor(String name, long id, int isAdmin) {
+        UserWithPassword user = UserWithPassword.get(id, name, name, name + "@email", "", isAdmin);
+        return tokenService.generateToken(UserWithPassword.convert(user), 3600_000L);
+    }
+
     private String adminJwt() {
         UserWithPassword admin = UserWithPassword.get(1L, "admin", "admin", "admin@email", "", 1);
         return tokenService.generateToken(UserWithPassword.convert(admin), 3600_000L);
@@ -132,6 +137,17 @@ public class McpServerTest extends BaseApplication {
         return send(request);
     }
 
+    private Map<String, Object> apiPostAs(String jwt, String path, Object body) throws Exception {
+        HttpRequest request = HttpRequest
+                .newBuilder(URI.create("http://localhost:" + port + path))
+                .header("Authorization", "Bearer " + jwt)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers
+                        .ofString(objectMapper.writeValueAsString(body)))
+                .build();
+        return send(request);
+    }
+
     private Map<String, Object> apiPut(String path, Object body) throws Exception {
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
                 .header("Authorization", "Bearer " + adminJwt())
@@ -142,8 +158,12 @@ public class McpServerTest extends BaseApplication {
     }
 
     private Map<String, Object> apiGet(String path) throws Exception {
+        return apiGetAs(adminJwt(), path);
+    }
+
+    private Map<String, Object> apiGetAs(String jwt, String path) throws Exception {
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
-                .header("Authorization", "Bearer " + adminJwt()).GET().build();
+                .header("Authorization", "Bearer " + jwt).GET().build();
         return send(request);
     }
 
@@ -160,6 +180,10 @@ public class McpServerTest extends BaseApplication {
     }
 
     private int rawMcpStatus(String token, String path) throws Exception {
+        return rawMcpStatusWithHeader(token == null ? null : "Bearer " + token, path);
+    }
+
+    private int rawMcpStatusWithHeader(String authorization, String path) throws Exception {
         HttpRequest.Builder builder = HttpRequest
                 .newBuilder(URI.create("http://localhost:" + port + path))
                 .header("Content-Type", "application/json")
@@ -168,8 +192,8 @@ public class McpServerTest extends BaseApplication {
                         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":"
                                 + "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},"
                                 + "\"clientInfo\":{\"name\":\"test\",\"version\":\"1.0\"}}}"));
-        if (token != null) {
-            builder.header("Authorization", "Bearer " + token);
+        if (authorization != null) {
+            builder.header("Authorization", authorization);
         }
         return httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString()).statusCode();
     }
@@ -233,6 +257,8 @@ public class McpServerTest extends BaseApplication {
         assertEquals(401, rawMcpStatus(null, "/mcp"));
         assertEquals(401, rawMcpStatus("mcp_not-a-real-token", "/mcp"));
         assertEquals(401, rawMcpStatus(null, "/api/mcp/sse"));
+        assertEquals(401, rawMcpStatus(null, "/api/mcp/message"));
+        assertEquals(401, rawMcpStatusWithHeader(token, "/mcp"));
         assertEquals(200, rawMcpStatus(token, "/mcp"));
 
         Map<String, Object> disable = apiPut("/api/semantic/mcpToken/update",
@@ -332,6 +358,15 @@ public class McpServerTest extends BaseApplication {
                         callTool(client, "get_datasource_metadata", scopeForbiddenArgs);
                 assertTrue(isError(forbidden));
                 assertTrue(textOf(forbidden).contains("未授权"));
+
+                metadata.getModels().stream().filter(model -> !boundModelId.equals(model.getId()))
+                        .findFirst().ifPresent(otherModel -> {
+                            CallToolResult outOfScopeModel = callTool(client,
+                                    "get_datasource_metadata",
+                                    Map.of("databaseId", databaseId, "modelId", otherModel.getId()));
+                            assertTrue(isError(outOfScopeModel));
+                            assertTrue(textOf(outOfScopeModel).contains("未授权"));
+                        });
             }
         }
         assertEquals(toolNamesByTransport.get(0), toolNamesByTransport.get(1));
@@ -410,6 +445,35 @@ public class McpServerTest extends BaseApplication {
                 // best effort restore
             }
         }
+    }
+
+    @Test
+    public void testTableSchemaSyncRequiresEditPermission() throws Exception {
+        User admin = DataUtils.getUser();
+        DatabaseReq req = new DatabaseReq();
+        req.setName("mcp-viewer-test-" + System.currentTimeMillis());
+        req.setType("H2");
+        req.setUrl(dataSourceProperties.getUrl());
+        req.setUsername(dataSourceProperties.getUsername());
+        req.setPassword(dataSourceProperties.getPassword());
+        req.setDescription("mcp viewer permission test");
+        req.setViewers(Collections.singletonList("tom"));
+        DatabaseResp database = databaseService.createOrUpdateDatabase(req, admin);
+        cleanups.add(() -> databaseService.deleteDatabase(database.getId(), admin));
+
+        String tomJwt = jwtFor("tom", 3L, 0);
+        Map<String, Object> syncBody = new LinkedHashMap<>();
+        syncBody.put("databaseId", database.getId());
+        syncBody.put("catalog", "");
+        syncBody.put("db", "semantic");
+        syncBody.put("tables", List.of("s2_pv_uv_statis"));
+        Map<String, Object> syncResp =
+                apiPostAs(tomJwt, "/api/semantic/datasourceSchema/sync", syncBody);
+        assertNotEquals(200, syncResp.get("code"));
+        assertTrue(String.valueOf(syncResp.get("msg")).contains("权限"));
+
+        assertEquals(200, apiGetAs(tomJwt,
+                "/api/semantic/datasourceSchema/list?databaseId=" + database.getId()).get("code"));
     }
 
     @Test

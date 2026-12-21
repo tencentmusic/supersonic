@@ -10,8 +10,6 @@ import org.springframework.stereotype.Component;
 @ConfigurationProperties(prefix = "s2.mcp")
 public class McpServerProperties {
 
-    private boolean enabled = true;
-
     private String serverName = "semantic-modeling-assistant";
 
     private String serverVersion = "1.0.0";
