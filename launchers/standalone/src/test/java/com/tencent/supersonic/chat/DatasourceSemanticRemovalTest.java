@@ -45,9 +45,9 @@ public class DatasourceSemanticRemovalTest extends BaseTest {
     public void testLegacyRequestFieldsAreIgnoredByDefaultChatPipeline() throws Exception {
         Agent visitsAgent = getAgentByName(S2VisitsDemo.AGENT_NAME);
 
-        String parseJson = String.format("{\"queryText\":\"超音数访问次数\",\"chatId\":10,"
+        String parseJson = String.format("{\"queryText\":\"超音数访问次数\",\"chatId\":%d,"
                 + "\"agentId\":%d,\"disableLLM\":true,\"chatMode\":\"DATASOURCE\","
-                + "\"databaseId\":1}", visitsAgent.getId());
+                + "\"databaseId\":1}", DataUtils.ONE_TURNS_CHAT_ID, visitsAgent.getId());
         ChatParseReq parseReq = JsonUtil.toObject(parseJson, ChatParseReq.class);
         parseReq.setUser(DataUtils.getUser());
 
@@ -56,11 +56,12 @@ public class DatasourceSemanticRemovalTest extends BaseTest {
         SemanticParseInfo parseInfo = parseResp.getSelectedParses().get(0);
         assertEquals(MetricModelQuery.QUERY_MODE, parseInfo.getQueryMode());
 
-        String executeJson = String.format("{\"queryText\":\"超音数访问次数\",\"chatId\":10,"
+        String executeJson = String.format("{\"queryText\":\"超音数访问次数\",\"chatId\":%d,"
                 + "\"agentId\":%d,\"parseId\":%d,\"queryId\":%d,\"saveAnswer\":false,"
                 + "\"chatMode\":\"DATASOURCE\",\"databaseId\":1,"
                 + "\"confirmationToken\":\"legacy-token\",\"confirmed\":true}",
-                visitsAgent.getId(), parseInfo.getId(), parseResp.getQueryId());
+                DataUtils.ONE_TURNS_CHAT_ID, visitsAgent.getId(), parseInfo.getId(),
+                parseResp.getQueryId());
         ChatExecuteReq executeReq = JsonUtil.toObject(executeJson, ChatExecuteReq.class);
         executeReq.setUser(DataUtils.getUser());
 
@@ -99,8 +100,9 @@ public class DatasourceSemanticRemovalTest extends BaseTest {
             Agent updated = agentService.updateAgent(created, DataUtils.getUser());
             assertEquals("updated legacy datasource tool agent", updated.getDescription());
 
-            ChatParseResp parseResp = chatQueryService.parse(DataUtils.getChatParseReq(10,
-                    created.getId(), "超音数访问次数", false));
+            ChatParseResp parseResp = chatQueryService
+                    .parse(DataUtils.getChatParseReq(DataUtils.ONE_TURNS_CHAT_ID,
+                            created.getId(), "超音数访问次数", false));
             assertTrue(parseResp.getSelectedParses().size() > 0);
         } finally {
             agentService.deleteAgent(created.getId());
