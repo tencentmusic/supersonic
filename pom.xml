@@ -50,6 +50,7 @@
         <kyuubi.version>1.10.1</kyuubi.version>
         <presto.version>0.291</presto.version>
         <trino.version>471</trino.version>
+        <ojdbc.version>23.3.0.23.09</ojdbc.version>
         <mybatis.plus.version>3.5.10.1</mybatis.plus.version>
         <httpclient5.version>5.4.2</httpclient5.version>
 <!--        <httpcore.version>4.4.16</httpcore.version>-->
@@ -214,6 +215,11 @@
                 <groupId>io.trino</groupId>
                 <artifactId>trino-jdbc</artifactId>
                 <version>${trino.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.oracle.database.jdbc</groupId>
+                <artifactId>ojdbc11</artifactId>
+                <version>${ojdbc.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.mockito</groupId>

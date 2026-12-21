@@ -28,6 +28,7 @@ s2:
     exclude:
       path: /api/auth/user/register,/api/auth/user/login
     token:
+      appSecret: "supersonic:2b7f4c1e9a6d8f03c5b2e7d41a9f6c38e5b1d4a70c9f2e6b83d1a5c7e9f0b2d46"
       http:
         header:
           key: Authorization
