@@ -66,7 +66,7 @@ public class ModelServiceImpl implements ModelService {
     private final ApplicationEventPublisher eventPublisher;
 
     ExecutorService executor =
-            new ThreadPoolExecutor(0, 5, 5L, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+            new ThreadPoolExecutor(5, 5, 5L, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
 
     public ModelServiceImpl(ModelRepository modelRepository, DatabaseService databaseService,
             @Lazy DimensionService dimensionService, @Lazy MetricService metricService,
@@ -231,11 +231,22 @@ public class ModelServiceImpl implements ModelService {
             throws SQLException {
         List<DbSchema> dbSchemas = getDbSchemes(modelBuildReq);
         Map<String, ModelSchema> modelSchemaMap = new ConcurrentHashMap<>();
-        CompletableFuture.allOf(dbSchemas.stream()
-                .map(dbSchema -> CompletableFuture.runAsync(
-                        () -> doBuild(modelBuildReq, dbSchema, dbSchemas, modelSchemaMap),
-                        executor))
-                .toArray(CompletableFuture[]::new)).join();
+        try {
+            CompletableFuture.allOf(dbSchemas.stream()
+                    .map(dbSchema -> CompletableFuture.runAsync(
+                            () -> doBuild(modelBuildReq, dbSchema, dbSchemas, modelSchemaMap),
+                            executor))
+                    .toArray(CompletableFuture[]::new)).join();
+        } catch (CompletionException e) {
+            Throwable cause = e.getCause() != null ? e.getCause() : e;
+            if (cause instanceof RuntimeException) {
+                throw (RuntimeException) cause;
+            }
+            if (cause instanceof Error) {
+                throw (Error) cause;
+            }
+            throw e;
+        }
         return modelSchemaMap;
     }
 
@@ -254,8 +265,7 @@ public class ModelServiceImpl implements ModelService {
     }
 
     private void applyModelSchemaOverrides(ModelSchema generated, ModelSchema edited) {
-        if (generated.getSemanticColumns() == null
-                || generated.getSemanticColumns().isEmpty()) {
+        if (generated.getSemanticColumns() == null || generated.getSemanticColumns().isEmpty()) {
             generated.setName(edited.getName());
             generated.setBizName(edited.getBizName());
             generated.setDescription(edited.getDescription());

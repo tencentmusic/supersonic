@@ -14,6 +14,7 @@ import {
   message,
 } from 'antd';
 import { useModel } from '@umijs/max';
+import { getLlmList } from '@/services/system';
 import {
   buildModelSchema,
   createModelBatch,
@@ -85,6 +86,8 @@ const GeneratedModelModal: React.FC<Props> = ({
   const [generatedList, setGeneratedList] = useState<GeneratedItem[]>([]);
   const [errorMessage, setErrorMessage] = useState('');
   const [buildByLLM, setBuildByLLM] = useState<boolean>(false);
+  const [chatModels, setChatModels] = useState<any[]>([]);
+  const [chatModelId, setChatModelId] = useState<number | undefined>();
 
   const isSqlMode = Boolean(sql);
   const pinnedTable = isSqlMode ? undefined : tableName;
@@ -96,6 +99,7 @@ const GeneratedModelModal: React.FC<Props> = ({
     }
     setStep(0);
     setErrorMessage('');
+    queryChatModels();
     const currentDatabaseId = databaseId || selectedDatabaseId;
     if (currentDatabaseId) {
       queryCatalogs(currentDatabaseId);
@@ -104,6 +108,32 @@ const GeneratedModelModal: React.FC<Props> = ({
       queryTables(currentDatabaseId, catalog || '', dbName);
     }
   }, [open, databaseId, dbName, catalog]);
+
+  useEffect(() => {
+    if (buildByLLM && chatModelId === undefined && chatModels.length > 0) {
+      setChatModelId(chatModels[0].id);
+      setErrorMessage('');
+    }
+  }, [buildByLLM, chatModels]);
+
+  const queryChatModels = async () => {
+    const { code, data } = await getLlmList();
+    setChatModels(code === 200 && Array.isArray(data) ? data : []);
+  };
+
+  const onBuildByLLMChange = (checked: boolean) => {
+    setBuildByLLM(checked);
+    setErrorMessage('');
+    if (!checked) {
+      setChatModelId(undefined);
+      return;
+    }
+    if (chatModels.length === 0) {
+      setErrorMessage('未找到可用的大模型，请先在大模型管理中配置大模型');
+    } else if (chatModelId === undefined) {
+      setChatModelId(chatModels[0].id);
+    }
+  };
 
   const onDatabaseChange = (value: number) => {
     setSelectedDatabaseId(value);
@@ -193,6 +223,7 @@ const GeneratedModelModal: React.FC<Props> = ({
       db: currentDb || undefined,
       ...(isSqlMode ? { sql } : { tables: hasPinnedTable ? [tableName] : selectedTables }),
       buildByLLM,
+      ...(buildByLLM && chatModelId !== undefined ? { chatModelId } : {}),
     };
     let code = 0;
     let data: any;
@@ -279,7 +310,6 @@ const GeneratedModelModal: React.FC<Props> = ({
         ...(isSqlMode ? { sql } : { tables: [item.tableKey] }),
         db: currentDb || undefined,
         catalog: currentCatalog || undefined,
-        buildByLLM,
         modelSchema: {
           name: item.schema.name || item.tableKey,
           bizName: item.schema.bizName || item.tableKey,
@@ -461,8 +491,20 @@ const GeneratedModelModal: React.FC<Props> = ({
         </>
       )}
       <Form.Item label="使用大模型增强">
-        <Switch checked={buildByLLM} onChange={(checked) => setBuildByLLM(checked)} />
+        <Switch checked={buildByLLM} onChange={onBuildByLLMChange} />
       </Form.Item>
+      {buildByLLM && (
+        <Form.Item label="应用模型">
+          <Select
+            showSearch
+            optionFilterProp="label"
+            placeholder="请选择应用模型"
+            value={chatModelId}
+            onChange={(value) => setChatModelId(value as number)}
+            options={chatModels.map((item: any) => ({ label: item.name, value: item.id }))}
+          />
+        </Form.Item>
+      )}
       {errorMessage && <Alert type="error" message={errorMessage} showIcon />}
     </Form>
   );

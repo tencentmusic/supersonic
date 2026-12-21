@@ -4,7 +4,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tencent.supersonic.common.config.ChatModel;
 import com.tencent.supersonic.common.pojo.ChatApp;
 import com.tencent.supersonic.common.pojo.ChatModelConfig;
+import com.tencent.supersonic.common.pojo.User;
 import com.tencent.supersonic.common.pojo.enums.AppModule;
+import com.tencent.supersonic.common.pojo.exception.InvalidArgumentException;
 import com.tencent.supersonic.common.service.ChatModelService;
 import com.tencent.supersonic.common.util.ChatAppManager;
 import com.tencent.supersonic.common.util.ContextUtils;
@@ -24,8 +26,6 @@ import java.io.InputStream;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -56,7 +56,7 @@ public class LLMSemanticModeller implements SemanticModeller {
 
     private final ObjectMapper objectMapper = JsonUtil.INSTANCE.getObjectMapper();
 
-    private BiFunction<DbSchema, List<DbSchema>, ModelSchema> extractorOverride;
+    private ModelSchemaGenerator modelSchemaGenerator;
 
     public LLMSemanticModeller() {
         ChatAppManager.register(APP_KEY, ChatApp.builder().prompt(INSTRUCTION).name("构造数据语义模型")
@@ -67,48 +67,110 @@ public class LLMSemanticModeller implements SemanticModeller {
         ModelSchema generateModelSchema(String text);
     }
 
+    interface ModelSchemaGenerator {
+        ModelSchema generate(DbSchema dbSchema, List<DbSchema> otherDbSchemas,
+                ChatModelConfig chatModelConfig);
+    }
+
     @Override
     public void build(DbSchema dbSchema, List<DbSchema> dbSchemas, ModelSchema modelSchema,
             ModelBuildReq modelBuildReq) {
         if (!modelBuildReq.isBuildByLLM()) {
             return;
         }
-        Optional<ChatApp> chatApp = ChatAppManager.getApp(APP_KEY);
-        if (!chatApp.isPresent() || !chatApp.get().isEnable()) {
+        if (modelBuildReq.getModelSchema() != null) {
+            // caller has already confirmed the model schema (e.g. save path), keep it as is
             return;
+        }
+        ChatApp chatApp = ChatAppManager.getApp(APP_KEY).orElse(null);
+        if (chatApp == null || !chatApp.isEnable()) {
+            throw new InvalidArgumentException("「构造数据语义模型」应用未启用，无法使用大模型增强，请先在应用配置中启用该应用");
         }
 
+        ChatModelConfig chatModelConfig = resolveChatModelConfig(modelBuildReq, chatApp);
         List<DbSchema> otherDbSchema = getOtherDbSchema(dbSchema, dbSchemas);
-        if (extractorOverride != null) {
-            ModelSchema generated = extractorOverride.apply(dbSchema, otherDbSchema);
-            if (generated != null) {
-                applyGeneratedSchema(modelSchema, generated);
-            }
-            return;
-        }
+        ModelSchema generated;
         try {
-            ModelSchemaExtractor extractor =
-                    AiServices.create(ModelSchemaExtractor.class, getChatModel(modelBuildReq));
-            Prompt prompt = generatePrompt(dbSchema, otherDbSchema, chatApp.get());
-            ModelSchema generated =
-                    extractor.generateModelSchema(prompt.toUserMessage().singleText());
-            if (generated == null) {
-                log.info("LLM returned empty model schema for table {}", dbSchema.getTable());
-                return;
-            }
-            applyGeneratedSchema(modelSchema, generated);
-            log.info("dbSchema:  {}\n otherRelatedDBSchema:{}\n modelSchema: {}",
-                    JsonUtil.toString(dbSchema), JsonUtil.toString(otherDbSchema),
-                    JsonUtil.toString(modelSchema));
+            generated = generateSchema(dbSchema, otherDbSchema, chatApp, chatModelConfig);
         } catch (Exception e) {
-            log.warn("LLM model schema generation failed for table {}, keep rule-based result",
-                    dbSchema.getTable(), e);
+            log.warn("LLM model schema generation failed for table {}", dbSchema.getTable(), e);
+            throw new InvalidArgumentException("调用大模型生成模型失败: " + rootMessage(e));
         }
+        if (generated == null) {
+            throw new InvalidArgumentException("大模型未返回模型结构，请检查大模型配置后重试");
+        }
+        applyGeneratedSchema(modelSchema, generated);
+        log.info("dbSchema:  {}\n otherRelatedDBSchema:{}\n modelSchema: {}",
+                JsonUtil.toString(dbSchema), JsonUtil.toString(otherDbSchema),
+                JsonUtil.toString(modelSchema));
     }
 
-    void setExtractorOverride(
-            BiFunction<DbSchema, List<DbSchema>, ModelSchema> extractorOverride) {
-        this.extractorOverride = extractorOverride;
+    void setModelSchemaGenerator(ModelSchemaGenerator modelSchemaGenerator) {
+        this.modelSchemaGenerator = modelSchemaGenerator;
+    }
+
+    private ModelSchema generateSchema(DbSchema dbSchema, List<DbSchema> otherDbSchema,
+            ChatApp chatApp, ChatModelConfig chatModelConfig) {
+        if (modelSchemaGenerator != null) {
+            return modelSchemaGenerator.generate(dbSchema, otherDbSchema, chatModelConfig);
+        }
+        ChatLanguageModel chatModel = ModelProvider.getChatModel(chatModelConfig);
+        ModelSchemaExtractor extractor = AiServices.create(ModelSchemaExtractor.class, chatModel);
+        Prompt prompt = generatePrompt(dbSchema, otherDbSchema, chatApp);
+        return extractor.generateModelSchema(prompt.toUserMessage().singleText());
+    }
+
+    private ChatModelConfig resolveChatModelConfig(ModelBuildReq modelBuildReq, ChatApp chatApp) {
+        if (modelBuildReq.getChatModelConfig() != null) {
+            return modelBuildReq.getChatModelConfig();
+        }
+        ChatModelService chatModelService;
+        try {
+            chatModelService = ContextUtils.getBean(ChatModelService.class);
+        } catch (Exception e) {
+            chatModelService = null;
+        }
+        if (chatModelService == null) {
+            throw new InvalidArgumentException("未找到大模型配置服务，请先在大模型管理中配置大模型");
+        }
+        if (modelBuildReq.getChatModelId() != null) {
+            ChatModel chatModel = chatModelService.getChatModel(modelBuildReq.getChatModelId());
+            if (chatModel == null) {
+                throw new InvalidArgumentException(String.format("未找到ID为[%s]的大模型配置，请检查大模型管理中的配置",
+                        modelBuildReq.getChatModelId()));
+            }
+            return requireChatModelConfig(chatModel, "指定的大模型");
+        }
+        if (chatApp.getChatModelId() != null) {
+            ChatModel chatModel = chatModelService.getChatModel(chatApp.getChatModelId());
+            if (chatModel == null) {
+                throw new InvalidArgumentException(String
+                        .format("「构造数据语义模型」应用配置的大模型[%s]不存在，请检查应用配置", chatApp.getChatModelId()));
+            }
+            return requireChatModelConfig(chatModel, "应用配置的大模型");
+        }
+        List<ChatModel> chatModels = chatModelService.getChatModels(User.getDefaultUser());
+        if (chatModels == null || chatModels.isEmpty()) {
+            throw new InvalidArgumentException("未找到可用的大模型，请先在大模型管理中配置大模型");
+        }
+        return requireChatModelConfig(chatModels.get(0), "系统默认大模型");
+    }
+
+    private ChatModelConfig requireChatModelConfig(ChatModel chatModel, String source) {
+        if (chatModel.getConfig() == null) {
+            throw new InvalidArgumentException(
+                    String.format("%s[%s]缺少模型配置，请检查大模型管理中的配置", source, chatModel.getName()));
+        }
+        return chatModel.getConfig();
+    }
+
+    private String rootMessage(Exception e) {
+        Throwable cause = e;
+        while (cause.getCause() != null && cause.getCause() != cause) {
+            cause = cause.getCause();
+        }
+        String message = cause.getMessage();
+        return message != null ? message : cause.getClass().getSimpleName();
     }
 
     private void applyGeneratedSchema(ModelSchema target, ModelSchema generated) {
@@ -124,16 +186,6 @@ public class LLMSemanticModeller implements SemanticModeller {
         return dbSchemas.stream()
                 .filter(dbSchema -> !dbSchema.getTable().equals(curSchema.getTable()))
                 .collect(Collectors.toList());
-    }
-
-    private ChatLanguageModel getChatModel(ModelBuildReq modelBuildReq) {
-        ChatModelConfig chatModelConfig = modelBuildReq.getChatModelConfig();
-        if (chatModelConfig == null) {
-            ChatModelService chatModelService = ContextUtils.getBean(ChatModelService.class);
-            ChatModel chatModel = chatModelService.getChatModel(modelBuildReq.getChatModelId());
-            chatModelConfig = chatModel.getConfig();
-        }
-        return ModelProvider.getChatModel(chatModelConfig);
     }
 
     private Prompt generatePrompt(DbSchema dbSchema, List<DbSchema> otherDbSchema,
@@ -187,8 +239,8 @@ public class LLMSemanticModeller implements SemanticModeller {
             }
             InputStream inputStream = classLoader.getResourceAsStream(resourcePath);
             if (inputStream != null) {
-                return objectMapper.writeValueAsString(
-                        objectMapper.readValue(inputStream, Object.class));
+                return objectMapper
+                        .writeValueAsString(objectMapper.readValue(inputStream, Object.class));
             }
         } catch (Exception e) {
             log.error("Failed to load model-building system exemplars: {}", resourcePath, e);
