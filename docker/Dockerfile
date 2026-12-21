@@ -1,4 +1,4 @@
-FROM openjdk:21-jdk-bullseye as base
+FROM openjdk:17-jdk-bullseye as base
 
 # Set the working directory in the container
 WORKDIR /usr/src/app
@@ -13,7 +13,7 @@ COPY assembly/build/supersonic-standalone-${SUPERSONIC_VERSION}.zip .
 RUN unzip supersonic-standalone-${SUPERSONIC_VERSION}.zip && \
     rm supersonic-standalone-${SUPERSONIC_VERSION}.zip
 
-FROM openjdk:21-slim
+FROM openjdk:17-slim
 
 # Set the working directory in the container
 WORKDIR /usr/src/app
