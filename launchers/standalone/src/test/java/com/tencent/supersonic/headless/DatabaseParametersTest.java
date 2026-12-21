@@ -65,6 +65,10 @@ public class DatabaseParametersTest extends BaseApplication {
                 "missing username param: " + oracleParamNames);
         assertTrue(oracleParamNames.contains("password"),
                 "missing password param: " + oracleParamNames);
+        Map<String, Object> urlParam = parameters.get("ORACLE").stream()
+                .filter(param -> "url".equals(param.get("name"))).findFirst().orElseThrow();
+        assertTrue(String.valueOf(urlParam.get("value")).startsWith("jdbc:oracle:thin:@"),
+                "unexpected oracle url hint: " + urlParam.get("value"));
     }
 
     @Test
