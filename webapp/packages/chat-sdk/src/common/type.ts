@@ -143,7 +143,7 @@ export type MsgDataType = {
   queryMode: string;
   queryState: string;
   queryText: string;
-  response: any;
+  response: PluginResonseType;
   parseInfos?: ChatContextType[];
   queryTimeCost?: number;
   similarQueries: SimilarQuestionType[];

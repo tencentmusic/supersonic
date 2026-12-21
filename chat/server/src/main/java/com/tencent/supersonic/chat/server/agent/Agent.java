@@ -87,41 +87,6 @@ public class Agent extends RecordInfo {
         return !CollectionUtils.isEmpty(getParserTools(AgentToolType.DATASET));
     }
 
-    public List<DatasourceTool> getDatasourceTools() {
-        List<String> tools = this.getTools(AgentToolType.DATASOURCE);
-        if (CollectionUtils.isEmpty(tools)) {
-            return Collections.emptyList();
-        }
-        return tools.stream().map(tool -> JSONObject.parseObject(tool, DatasourceTool.class))
-                .collect(Collectors.toList());
-    }
-
-    public boolean containsDatasourceTool() {
-        return !CollectionUtils.isEmpty(getDatasourceTools());
-    }
-
-    public boolean hasOnlyDatasourceTool() {
-        return containsDatasourceTool() && !containsDatasetTool() && !containsPluginTool();
-    }
-
-    public Set<Long> getDatabaseIds() {
-        return getDatasourceTools().stream()
-                .filter(tool -> !CollectionUtils.isEmpty(tool.getDatabaseIds()))
-                .map(DatasourceTool::getDatabaseIds).flatMap(Collection::stream)
-                .collect(Collectors.toSet());
-    }
-
-    public boolean containsDatabase(Long databaseId) {
-        return databaseId != null && getDatabaseIds().contains(databaseId);
-    }
-
-    public boolean allowMaintain(Long databaseId) {
-        return getDatasourceTools().stream()
-                .filter(tool -> CollectionUtils.isEmpty(tool.getDatabaseIds())
-                        || tool.getDatabaseIds().contains(databaseId))
-                .anyMatch(tool -> !Boolean.FALSE.equals(tool.getAllowMaintain()));
-    }
-
     public boolean containsAnyTool() {
         Map<String, Object> map = JSONObject.parseObject(toolConfig, Map.class);
         if (CollectionUtils.isEmpty(map)) {

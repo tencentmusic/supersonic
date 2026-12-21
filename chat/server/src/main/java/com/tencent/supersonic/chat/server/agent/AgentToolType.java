@@ -4,7 +4,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 public enum AgentToolType {
-    DATASET("Text2SQL数据集"), PLUGIN("第三方插件"), DATASOURCE("数据源语义");
+    DATASET("Text2SQL数据集"), PLUGIN("第三方插件");
 
     private final String title;
 
@@ -16,7 +16,6 @@ public enum AgentToolType {
         Map<AgentToolType, String> map = new HashMap<>();
         map.put(DATASET, DATASET.title);
         map.put(PLUGIN, PLUGIN.title);
-        map.put(DATASOURCE, DATASOURCE.title);
         return map;
     }
 }
