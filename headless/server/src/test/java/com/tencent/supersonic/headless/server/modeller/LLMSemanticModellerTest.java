@@ -49,10 +49,7 @@ class LLMSemanticModellerTest {
     void cleanUp() throws Exception {
         modeller.setModelSchemaGenerator(null);
         setSpringContext(null);
-        ChatAppManager.register(LLMSemanticModeller.APP_KEY,
-                ChatApp.builder().prompt(LLMSemanticModeller.INSTRUCTION).name("构造数据语义模型")
-                        .appModule(AppModule.HEADLESS).description("通过大模型来构造数据语义模型").enable(true)
-                        .build());
+        registerChatApp(null, true);
     }
 
     @Test
@@ -265,6 +262,64 @@ class LLMSemanticModellerTest {
 
         Assertions.assertTrue(error.getMessage().contains("未返回"),
                 "error should explain empty llm result: " + error.getMessage());
+    }
+
+    @Test
+    void prefersRequestChatModelConfigOverRequestChatModelId() {
+        registerChatApp(null, true);
+        when(chatModelService.getChatModel(7)).thenReturn(chatModel(7, "model-7"));
+        AtomicReference<ChatModelConfig> usedConfig = captureUsedConfig();
+        configureEnvironment(false, chatModelService);
+
+        ModelSchema modelSchema = existingModelSchema();
+        ModelBuildReq req = new ModelBuildReq();
+        req.setBuildByLLM(true);
+        req.setChatModelId(7);
+        ChatModelConfig requestConfig = ChatModelConfig.builder().provider("OPEN_AI")
+                .modelName("request-config-model").build();
+        req.setChatModelConfig(requestConfig);
+
+        modeller.build(dbSchema(), Arrays.asList(dbSchema()), modelSchema, req);
+
+        Assertions.assertEquals(requestConfig, usedConfig.get());
+    }
+
+    @Test
+    void prefersRequestChatModelIdOverAppChatModelId() {
+        registerChatApp(9, true);
+        when(chatModelService.getChatModel(7)).thenReturn(chatModel(7, "model-7"));
+        when(chatModelService.getChatModel(9)).thenReturn(chatModel(9, "app-model"));
+        AtomicReference<ChatModelConfig> usedConfig = captureUsedConfig();
+        configureEnvironment(false, chatModelService);
+
+        ModelSchema modelSchema = existingModelSchema();
+        ModelBuildReq req = new ModelBuildReq();
+        req.setBuildByLLM(true);
+        req.setChatModelId(7);
+
+        modeller.build(dbSchema(), Arrays.asList(dbSchema()), modelSchema, req);
+
+        Assertions.assertEquals("model-7", usedConfig.get().getModelName());
+    }
+
+    @Test
+    void treatsEmptyGeneratedSchemaAsFailure() {
+        registerChatApp(null, true);
+        modeller.setModelSchemaGenerator((dbSchema, otherDbSchema, config) -> new ModelSchema());
+        configureEnvironment(false, chatModelService);
+
+        ModelSchema modelSchema = existingModelSchema();
+        ModelBuildReq req = new ModelBuildReq();
+        req.setBuildByLLM(true);
+        req.setChatModelConfig(ChatModelConfig.builder().provider("OPEN_AI").build());
+
+        InvalidArgumentException error = Assertions.assertThrows(InvalidArgumentException.class,
+                () -> modeller.build(dbSchema(), Arrays.asList(dbSchema()), modelSchema, req));
+
+        Assertions.assertTrue(error.getMessage().contains("未返回"),
+                "empty llm schema should be reported: " + error.getMessage());
+        Assertions.assertEquals("用户部门信息", modelSchema.getName());
+        Assertions.assertEquals(1, modelSchema.getSemanticColumns().size());
     }
 
     @Test

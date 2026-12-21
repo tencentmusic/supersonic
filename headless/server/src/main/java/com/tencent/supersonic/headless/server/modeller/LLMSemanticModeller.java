@@ -20,6 +20,7 @@ import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.provider.ModelProvider;
 import dev.langchain4j.service.AiServices;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.core.env.Environment;
 
 import java.io.InputStream;
@@ -96,7 +97,7 @@ public class LLMSemanticModeller implements SemanticModeller {
             log.warn("LLM model schema generation failed for table {}", dbSchema.getTable(), e);
             throw new InvalidArgumentException("调用大模型生成模型失败: " + rootMessage(e));
         }
-        if (generated == null) {
+        if (generated == null || isEmptyModelSchema(generated)) {
             throw new InvalidArgumentException("大模型未返回模型结构，请检查大模型配置后重试");
         }
         applyGeneratedSchema(modelSchema, generated);
@@ -124,6 +125,25 @@ public class LLMSemanticModeller implements SemanticModeller {
         if (modelBuildReq.getChatModelConfig() != null) {
             return modelBuildReq.getChatModelConfig();
         }
+        ChatModelService chatModelService = getChatModelService();
+        if (modelBuildReq.getChatModelId() != null) {
+            return resolveChatModelById(chatModelService, modelBuildReq.getChatModelId(),
+                    String.format("未找到ID为[%s]的大模型配置，请检查大模型管理中的配置", modelBuildReq.getChatModelId()));
+        }
+        if (chatApp.getChatModelId() != null) {
+            return resolveChatModelById(chatModelService, chatApp.getChatModelId(),
+                    String.format("「构造数据语义模型」应用配置的大模型[%s]不存在，请检查应用配置", chatApp.getChatModelId()));
+        }
+        // using the super admin so the fallback covers every model configured by admins,
+        // ChatModelService returns models ordered by id
+        List<ChatModel> chatModels = chatModelService.getChatModels(User.getDefaultUser());
+        if (chatModels == null || chatModels.isEmpty()) {
+            throw new InvalidArgumentException("未找到可用的大模型，请先在大模型管理中配置大模型");
+        }
+        return requireChatModelConfig(chatModels.get(0), "首个可用的大模型");
+    }
+
+    private ChatModelService getChatModelService() {
         ChatModelService chatModelService;
         try {
             chatModelService = ContextUtils.getBean(ChatModelService.class);
@@ -133,27 +153,25 @@ public class LLMSemanticModeller implements SemanticModeller {
         if (chatModelService == null) {
             throw new InvalidArgumentException("未找到大模型配置服务，请先在大模型管理中配置大模型");
         }
-        if (modelBuildReq.getChatModelId() != null) {
-            ChatModel chatModel = chatModelService.getChatModel(modelBuildReq.getChatModelId());
-            if (chatModel == null) {
-                throw new InvalidArgumentException(String.format("未找到ID为[%s]的大模型配置，请检查大模型管理中的配置",
-                        modelBuildReq.getChatModelId()));
-            }
-            return requireChatModelConfig(chatModel, "指定的大模型");
+        return chatModelService;
+    }
+
+    private ChatModelConfig resolveChatModelById(ChatModelService chatModelService, Integer id,
+            String missingMessage) {
+        ChatModel chatModel = chatModelService.getChatModel(id);
+        if (chatModel == null) {
+            throw new InvalidArgumentException(missingMessage);
         }
-        if (chatApp.getChatModelId() != null) {
-            ChatModel chatModel = chatModelService.getChatModel(chatApp.getChatModelId());
-            if (chatModel == null) {
-                throw new InvalidArgumentException(String
-                        .format("「构造数据语义模型」应用配置的大模型[%s]不存在，请检查应用配置", chatApp.getChatModelId()));
-            }
-            return requireChatModelConfig(chatModel, "应用配置的大模型");
-        }
-        List<ChatModel> chatModels = chatModelService.getChatModels(User.getDefaultUser());
-        if (chatModels == null || chatModels.isEmpty()) {
-            throw new InvalidArgumentException("未找到可用的大模型，请先在大模型管理中配置大模型");
-        }
-        return requireChatModelConfig(chatModels.get(0), "系统默认大模型");
+        return requireChatModelConfig(chatModel, "指定的大模型");
+    }
+
+    private boolean isEmptyModelSchema(ModelSchema generated) {
+        boolean noBasicInfo = StringUtils.isBlank(generated.getName())
+                && StringUtils.isBlank(generated.getBizName())
+                && StringUtils.isBlank(generated.getDescription());
+        boolean noColumns =
+                generated.getSemanticColumns() == null || generated.getSemanticColumns().isEmpty();
+        return noBasicInfo && noColumns;
     }
 
     private ChatModelConfig requireChatModelConfig(ChatModel chatModel, String source) {
@@ -174,10 +192,16 @@ public class LLMSemanticModeller implements SemanticModeller {
     }
 
     private void applyGeneratedSchema(ModelSchema target, ModelSchema generated) {
-        target.setName(generated.getName());
-        target.setBizName(generated.getBizName());
-        target.setDescription(generated.getDescription());
-        if (generated.getSemanticColumns() != null) {
+        if (generated.getName() != null) {
+            target.setName(generated.getName());
+        }
+        if (generated.getBizName() != null) {
+            target.setBizName(generated.getBizName());
+        }
+        if (generated.getDescription() != null) {
+            target.setDescription(generated.getDescription());
+        }
+        if (generated.getSemanticColumns() != null && !generated.getSemanticColumns().isEmpty()) {
             target.setSemanticColumns(generated.getSemanticColumns());
         }
     }

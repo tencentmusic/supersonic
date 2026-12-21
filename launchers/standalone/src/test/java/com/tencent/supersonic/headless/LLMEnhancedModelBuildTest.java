@@ -1,7 +1,5 @@
 package com.tencent.supersonic.headless;
 
-import javax.sql.DataSource;
-
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tencent.supersonic.BaseApplication;
@@ -9,6 +7,7 @@ import com.tencent.supersonic.auth.api.authentication.pojo.UserWithPassword;
 import com.tencent.supersonic.auth.authentication.utils.TokenService;
 import com.tencent.supersonic.common.config.ChatModel;
 import com.tencent.supersonic.common.pojo.ChatModelConfig;
+import com.tencent.supersonic.common.pojo.EmbeddingModelConfig;
 import com.tencent.supersonic.common.pojo.User;
 import com.tencent.supersonic.common.service.ChatModelService;
 import com.tencent.supersonic.util.DataUtils;
@@ -19,6 +18,7 @@ import dev.langchain4j.model.openai.OpenAiStreamingChatModel;
 import dev.langchain4j.model.output.Response;
 import dev.langchain4j.provider.ModelFactory;
 import dev.langchain4j.provider.ModelProvider;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,8 +30,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.sql.Connection;
-import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -42,14 +40,18 @@ public class LLMEnhancedModelBuildTest extends BaseApplication {
 
     private static final String TEST_PROVIDER = "LLM_ENHANCE_TEST";
 
+    /** Mimics real llm output guided by the model-building exemplar. */
     private static final String LLM_MODEL_SCHEMA_JSON = "{" + "\"name\":\"大模型生成的部门模型\","
             + "\"bizName\":\"llm_user_department\"," + "\"description\":\"由大模型生成的模型描述\","
-            + "\"semanticColumns\":[" + "{\"columnName\":\"user_name\",\"name\":\"用户名\","
+            + "\"filedSchemas\":[" + "{\"columnName\":\"user_name\",\"name\":\"用户名\","
             + "\"dataType\":\"VARCHAR\",\"expr\":\"user_name\","
             + "\"filedType\":\"primary_key\",\"agg\":\"NONE\"},"
             + "{\"columnName\":\"department\",\"name\":\"部门\","
             + "\"dataType\":\"VARCHAR\",\"expr\":\"department\","
-            + "\"filedType\":\"categorical\",\"agg\":\"NONE\"}" + "]}";
+            + "\"filedType\":\"dimension\",\"agg\":\"NONE\"},"
+            + "{\"columnName\":\"imp_date\",\"name\":\"导入日期\","
+            + "\"dataType\":\"VARCHAR\",\"expr\":\"imp_date\","
+            + "\"filedType\":\"data_time\",\"agg\":\"NONE\"}" + "]}";
 
     @LocalServerPort
     private int port;
@@ -60,21 +62,14 @@ public class LLMEnhancedModelBuildTest extends BaseApplication {
     @Autowired
     private ChatModelService chatModelService;
 
-    @Autowired
-    private DataSource dataSource;
-
     private final HttpClient httpClient = HttpClient.newHttpClient();
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
-    private final List<Integer> createdChatModelIds = new ArrayList<>();
+    private final List<Runnable> cleanups = new ArrayList<>();
 
     @BeforeEach
-    public void setUp() throws Exception {
-        try (Connection connection = dataSource.getConnection();
-                Statement statement = connection.createStatement()) {
-            statement.executeUpdate("DELETE FROM s2_chat_model");
-        }
+    public void setUp() {
         ModelProvider.add(TEST_PROVIDER, new ModelFactory() {
             @Override
             public ChatLanguageModel createChatModel(ChatModelConfig modelConfig) {
@@ -87,15 +82,28 @@ public class LLMEnhancedModelBuildTest extends BaseApplication {
             }
 
             @Override
-            public EmbeddingModel createEmbeddingModel(
-                    com.tencent.supersonic.common.pojo.EmbeddingModelConfig embeddingModel) {
+            public EmbeddingModel createEmbeddingModel(EmbeddingModelConfig embeddingModel) {
                 throw new UnsupportedOperationException("Not supported yet.");
             }
         });
     }
 
+    @AfterEach
+    public void cleanup() {
+        for (int i = cleanups.size() - 1; i >= 0; i--) {
+            try {
+                cleanups.get(i).run();
+            } catch (Exception ignored) {
+                // best effort cleanup
+            }
+        }
+        cleanups.clear();
+    }
+
     @Test
     public void buildModelSchemaReturnsExplicitErrorWhenNoChatModelIsConfigured() throws Exception {
+        removeExistingChatModels();
+
         Map<String, Object> resp = buildModelSchema(true, null);
 
         Assertions.assertNotEquals(200, ((Number) resp.get("code")).intValue(),
@@ -118,27 +126,23 @@ public class LLMEnhancedModelBuildTest extends BaseApplication {
     @Test
     public void buildModelSchemaUsesConfiguredChatModelWhenLlmEnhanced() throws Exception {
         Integer chatModelId = createChatModel();
-        try {
-            Map<String, Object> llmResp = buildModelSchema(true, chatModelId);
-            Assertions.assertEquals(200, ((Number) llmResp.get("code")).intValue(),
-                    String.valueOf(llmResp.get("msg")));
-            Map<String, Object> llmSchema = schemaOf(llmResp, "s2_user_department");
-            Assertions.assertEquals("大模型生成的部门模型", llmSchema.get("name"));
-            Assertions.assertEquals("llm_user_department", llmSchema.get("bizName"));
-            Assertions.assertEquals("primary_key",
-                    columnOf(llmSchema, "user_name").get("filedType"));
+        Map<String, Object> llmResp = buildModelSchema(true, chatModelId);
+        Assertions.assertEquals(200, ((Number) llmResp.get("code")).intValue(),
+                String.valueOf(llmResp.get("msg")));
+        Map<String, Object> llmSchema = schemaOf(llmResp, "s2_user_department");
+        Assertions.assertEquals("大模型生成的部门模型", llmSchema.get("name"));
+        Assertions.assertEquals("llm_user_department", llmSchema.get("bizName"));
+        Assertions.assertEquals("primary_key", columnOf(llmSchema, "user_name").get("filedType"));
+        Assertions.assertEquals("categorical", columnOf(llmSchema, "department").get("filedType"));
+        Assertions.assertEquals("partition_time", columnOf(llmSchema, "imp_date").get("filedType"));
 
-            Map<String, Object> ruleResp = buildModelSchema(false, chatModelId);
-            Assertions.assertEquals(200, ((Number) ruleResp.get("code")).intValue(),
-                    String.valueOf(ruleResp.get("msg")));
-            Map<String, Object> ruleSchema = schemaOf(ruleResp, "s2_user_department");
-            Assertions.assertNotEquals("大模型生成的部门模型", ruleSchema.get("name"),
-                    "rule path should not use llm output");
-            Assertions.assertEquals("categorical",
-                    columnOf(ruleSchema, "user_name").get("filedType"));
-        } finally {
-            deleteChatModel(chatModelId);
-        }
+        Map<String, Object> ruleResp = buildModelSchema(false, chatModelId);
+        Assertions.assertEquals(200, ((Number) ruleResp.get("code")).intValue(),
+                String.valueOf(ruleResp.get("msg")));
+        Map<String, Object> ruleSchema = schemaOf(ruleResp, "s2_user_department");
+        Assertions.assertNotEquals("大模型生成的部门模型", ruleSchema.get("name"),
+                "rule path should not use llm output");
+        Assertions.assertEquals("categorical", columnOf(ruleSchema, "user_name").get("filedType"));
     }
 
     private Integer createChatModel() {
@@ -150,17 +154,25 @@ public class LLMEnhancedModelBuildTest extends BaseApplication {
                 .baseUrl("http://localhost:1").modelName("fake-model").build());
         chatModel.setIsOpen(1);
         ChatModel created = chatModelService.createChatModel(chatModel, admin);
-        createdChatModelIds.add(created.getId());
+        cleanups.add(() -> chatModelService.deleteChatModel(created.getId(), admin));
         return created.getId();
     }
 
-    private void deleteChatModel(Integer chatModelId) {
-        if (chatModelId == null) {
-            return;
-        }
+    private void removeExistingChatModels() {
         User admin = DataUtils.getUser();
-        chatModelService.deleteChatModel(chatModelId, admin);
-        createdChatModelIds.remove(chatModelId);
+        for (ChatModel existing : new ArrayList<>(chatModelService.getChatModels(admin))) {
+            chatModelService.deleteChatModel(existing.getId(), admin);
+            cleanups.add(() -> recreateChatModel(existing));
+        }
+    }
+
+    private void recreateChatModel(ChatModel existing) {
+        ChatModel restored = new ChatModel();
+        restored.setName(existing.getName());
+        restored.setDescription(existing.getDescription());
+        restored.setConfig(existing.getConfig());
+        restored.setIsOpen(existing.getIsOpen());
+        chatModelService.createChatModel(restored, DataUtils.getUser());
     }
 
     private Map<String, Object> buildModelSchema(boolean buildByLLM, Integer chatModelId)
