@@ -1,6 +1,6 @@
 services:
   supersonic_postgres:
-    image: pgvector/pgvector:pg17
+    image: registry.cn-hangzhou.aliyuncs.com/fastgpt/pgvector:0.8.0-pg15
     privileged: true
     container_name: supersonic_postgres
     environment:
