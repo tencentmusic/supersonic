@@ -15,7 +15,7 @@ public class McpServerProperties {
     private String serverVersion = "1.0.0";
 
     private String instructions = "Headless BI 语义建模助手：查看数据源下的模型、指标、维度与模型关系，"
-            + "预览并创建模型，维护指标/维度/模型关系，并查看已同步的数据源表结构。所有操作只影响 token 绑定的数据源与模型。";
+            + "预览并创建模型，维护指标/维度/模型关系，并查看已同步的数据源表结构。所有操作只影响 token 绑定的数据源。";
 
     private Streamable streamable = new Streamable();
 

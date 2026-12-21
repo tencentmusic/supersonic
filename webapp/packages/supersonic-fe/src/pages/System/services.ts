@@ -29,7 +29,3 @@ export function deleteMcpToken(id: number): Promise<any> {
 export function getMcpDatasourceList(): Promise<any> {
   return request(`${BASE}database/getDatabaseList`, { method: 'GET' });
 }
-
-export function getMcpDatasourceMetadata(databaseId: number): Promise<any> {
-  return request(`${BASE}datasourceMetadata/${databaseId}`, { method: 'GET' });
-}

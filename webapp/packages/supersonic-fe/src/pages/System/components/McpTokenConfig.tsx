@@ -1,55 +1,42 @@
 import styles from '../style.less';
-import { Button, Form, Input, message, Modal, Popconfirm, Select, Space, Switch, Table, Tag } from 'antd';
+import {
+  Button,
+  Form,
+  Input,
+  message,
+  Modal,
+  Popconfirm,
+  Select,
+  Space,
+  Switch,
+  Table,
+  Tag,
+} from 'antd';
 import { CopyOutlined } from '@ant-design/icons';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   createMcpToken,
   deleteMcpToken,
   getMcpDatasourceList,
-  getMcpDatasourceMetadata,
   listMcpTokens,
   revealMcpToken,
   rotateMcpToken,
   updateMcpToken,
 } from '../services';
 
-type ModelOptionGroup = {
+type DatasourceOption = {
   label: string;
-  options: { label: string; value: number }[];
+  value: number;
 };
 
 const McpTokenConfig: React.FC = () => {
   const [tokens, setTokens] = useState<any[]>([]);
-  const [modelGroups, setModelGroups] = useState<ModelOptionGroup[]>([]);
+  const [datasourceOptions, setDatasourceOptions] = useState<DatasourceOption[]>([]);
   const [modalVisible, setModalVisible] = useState(false);
   const [editing, setEditing] = useState<any>(null);
   const [plainToken, setPlainToken] = useState<string>('');
   const [saving, setSaving] = useState(false);
   const [form] = Form.useForm();
-  const selectedModelIds: number[] = Form.useWatch('modelIds', form) || [];
-
-  const { modelDatasourceMap, modelNameMap } = useMemo(() => {
-    const datasourceByModelId: Record<number, string> = {};
-    const nameByModelId: Record<number, string> = {};
-    modelGroups.forEach((group) => {
-      group.options.forEach((option) => {
-        datasourceByModelId[option.value] = group.label;
-        nameByModelId[option.value] = option.label;
-      });
-    });
-    return { modelDatasourceMap: datasourceByModelId, modelNameMap: nameByModelId };
-  }, [modelGroups]);
-
-  const derivedDatasources = useMemo(() => {
-    const names = new Set<string>();
-    selectedModelIds.forEach((modelId) => {
-      const name = modelDatasourceMap[modelId];
-      if (name) {
-        names.add(name);
-      }
-    });
-    return Array.from(names);
-  }, [selectedModelIds, modelDatasourceMap]);
 
   const queryTokens = async () => {
     const { code, data, msg } = await listMcpTokens();
@@ -60,32 +47,22 @@ const McpTokenConfig: React.FC = () => {
     }
   };
 
-  const queryModelGroups = async () => {
+  const queryDatasources = async () => {
     const { code, data } = await getMcpDatasourceList();
     if (code !== 200 || !Array.isArray(data)) {
       return;
     }
-    const groups: ModelOptionGroup[] = [];
-    for (const datasource of data) {
-      const metadataResp = await getMcpDatasourceMetadata(datasource.id);
-      const models = metadataResp?.data?.models || [];
-      if (!models.length) {
-        continue;
-      }
-      groups.push({
-        label: datasource.name,
-        options: models.map((model: any) => ({
-          label: model.name || model.bizName,
-          value: model.id,
-        })),
-      });
-    }
-    setModelGroups(groups);
+    setDatasourceOptions(
+      data.map((datasource: any) => ({
+        label: datasource.name || String(datasource.id),
+        value: datasource.id,
+      })),
+    );
   };
 
   useEffect(() => {
     queryTokens();
-    queryModelGroups();
+    queryDatasources();
   }, []);
 
   const copyText = async (text: string) => {
@@ -100,14 +77,17 @@ const McpTokenConfig: React.FC = () => {
   const openCreateModal = () => {
     setEditing(null);
     form.resetFields();
-    form.setFieldsValue({ name: '', modelIds: [] });
+    form.setFieldsValue({ name: '', databaseIds: [] });
     setModalVisible(true);
   };
 
   const openEditModal = (record: any) => {
     setEditing(record);
+    const boundIds = Array.isArray(record.databases)
+      ? record.databases.map((item: any) => item.id)
+      : record.databaseIds || [];
     form.resetFields();
-    form.setFieldsValue({ name: record.name, modelIds: record.modelIds || [] });
+    form.setFieldsValue({ name: record.name, databaseIds: boundIds });
     setModalVisible(true);
   };
 
@@ -119,7 +99,7 @@ const McpTokenConfig: React.FC = () => {
         const { code, msg } = await updateMcpToken({
           id: editing.id,
           name: values.name,
-          modelIds: values.modelIds,
+          databaseIds: values.databaseIds,
         });
         if (code === 200) {
           message.success('保存成功');
@@ -131,7 +111,7 @@ const McpTokenConfig: React.FC = () => {
       } else {
         const { code, data, msg } = await createMcpToken({
           name: values.name,
-          modelIds: values.modelIds,
+          databaseIds: values.databaseIds,
         });
         if (code === 200) {
           setModalVisible(false);
@@ -186,6 +166,17 @@ const McpTokenConfig: React.FC = () => {
     }
   };
 
+  const renderBoundDatasources = (record: any) => {
+    const names = (record.databases || [])
+      .map((item: any) => item.name)
+      .filter((name: any) => !!name);
+    if (names.length) {
+      return names.join('、');
+    }
+    const ids = record.databaseIds || [];
+    return ids.length ? ids.join('、') : '-';
+  };
+
   const columns: any[] = [
     {
       dataIndex: 'name',
@@ -204,20 +195,8 @@ const McpTokenConfig: React.FC = () => {
       ),
     },
     {
-      dataIndex: 'modelIds',
-      title: '绑定模型',
-      render: (modelIds: number[]) =>
-        modelIds && modelIds.length
-          ? modelIds.map((id) => modelNameMap[id] || id).join('、')
-          : '-',
-    },
-    {
-      dataIndex: 'databases',
-      title: '数据源（自动带出）',
-      render: (databases: any[]) =>
-        databases && databases.length
-          ? databases.map((item) => item.name || item.id).join('、')
-          : '-',
+      title: '绑定数据源',
+      render: (_: any, record: any) => renderBoundDatasources(record),
     },
     {
       dataIndex: 'status',
@@ -263,8 +242,8 @@ const McpTokenConfig: React.FC = () => {
     <div style={{ marginTop: 20 }}>
       <div style={{ marginBottom: 12, color: '#888' }}>
         MCP 客户端使用 <Tag>Authorization: Bearer &lt;token&gt;</Tag> 连接
-        <Tag>/mcp</Tag>（Streamable HTTP）或 <Tag>/api/mcp/sse</Tag>（HTTP+SSE）。
-        每个 token 只能访问其绑定模型所属的数据源与模型。
+        <Tag>/mcp</Tag>（Streamable HTTP）或 <Tag>/api/mcp/sse</Tag>（HTTP+SSE）。 每个 token
+        只能访问其绑定的数据源及其下的模型、指标、维度、表结构。
       </div>
       <Button type="primary" onClick={openCreateModal} style={{ marginBottom: 12 }}>
         新建 MCP Token
@@ -288,29 +267,23 @@ const McpTokenConfig: React.FC = () => {
         <Form form={form} layout="vertical">
           <Form.Item
             name="name"
-            label="名称"
-            rules={[{ required: true, message: '请输入 token 名称' }]}
+            label="绑定名称"
+            rules={[{ required: true, whitespace: true, message: '请输入 token 名称' }]}
           >
             <Input placeholder="例如：本地开发客户端" />
           </Form.Item>
           <Form.Item
-            name="modelIds"
-            label="绑定模型"
-            rules={[{ required: true, message: '请选择允许访问的模型' }]}
+            name="databaseIds"
+            label="绑定数据源"
+            rules={[{ required: true, message: '请至少选择一个数据源' }]}
           >
             <Select
               mode="multiple"
               allowClear
               showSearch
               optionFilterProp="label"
-              placeholder="按数据源分组选择模型"
-              options={modelGroups}
-            />
-          </Form.Item>
-          <Form.Item label="数据源（由所选模型自动带出，只读）">
-            <Input
-              readOnly
-              value={derivedDatasources.length ? derivedDatasources.join('、') : '未选择模型'}
+              placeholder="搜索并选择允许访问的数据源"
+              options={datasourceOptions}
             />
           </Form.Item>
         </Form>

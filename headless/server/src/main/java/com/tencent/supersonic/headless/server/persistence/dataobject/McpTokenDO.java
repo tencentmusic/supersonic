@@ -18,8 +18,8 @@ public class McpTokenDO {
 
     private String token;
 
-    /** model ids in json array */
-    private String modelIds;
+    /** database ids in json array */
+    private String databaseIds;
 
     /** 1 enabled, 2 disabled */
     private Integer status;

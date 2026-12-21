@@ -43,6 +43,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -112,16 +113,21 @@ public class McpServerTest extends BaseApplication {
         return tokenService.generateToken(UserWithPassword.convert(admin), 3600_000L);
     }
 
-    private String createToken(String name, List<Long> modelIds) throws Exception {
+    private Map<String, Object> createTokenData(String name, List<Long> databaseIds)
+            throws Exception {
         Map<String, Object> resp = apiPost("/api/semantic/mcpToken/create",
-                Map.of("name", name, "modelIds", modelIds));
+                Map.of("name", name, "databaseIds", databaseIds));
         assertEquals(200, resp.get("code"), String.valueOf(resp.get("msg")));
         @SuppressWarnings("unchecked")
         Map<String, Object> data = (Map<String, Object>) resp.get("data");
         Long id = ((Number) data.get("id")).longValue();
         User admin = DataUtils.getUser();
         cleanups.add(() -> mcpTokenService.deleteToken(id, admin));
-        return (String) data.get("token");
+        return data;
+    }
+
+    private String createToken(String name, List<Long> databaseIds) throws Exception {
+        return (String) createTokenData(name, databaseIds).get("token");
     }
 
     private Long tokenIdOf(String token) {
@@ -138,12 +144,9 @@ public class McpServerTest extends BaseApplication {
     }
 
     private Map<String, Object> apiPostAs(String jwt, String path, Object body) throws Exception {
-        HttpRequest request = HttpRequest
-                .newBuilder(URI.create("http://localhost:" + port + path))
-                .header("Authorization", "Bearer " + jwt)
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers
-                        .ofString(objectMapper.writeValueAsString(body)))
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .header("Authorization", "Bearer " + jwt).header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
                 .build();
         return send(request);
     }
@@ -249,10 +252,36 @@ public class McpServerTest extends BaseApplication {
         return database;
     }
 
+    private List<Map<String, Object>> listDatasources(McpSyncClient client) throws Exception {
+        CallToolResult result = callTool(client, "list_datasources", Map.of());
+        assertFalse(isError(result), textOf(result));
+        return parseList(textOf(result));
+    }
+
+    private List<Map<String, Object>> parseList(String text) {
+        try {
+            return objectMapper.readValue(text, new TypeReference<List<Map<String, Object>>>() {});
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private Map<String, Object> parseObject(String text) {
+        try {
+            return objectMapper.readValue(text, new TypeReference<Map<String, Object>>() {});
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private Long createdId(CallToolResult result) {
+        return ((Number) parseObject(textOf(result)).get("id")).longValue();
+    }
+
     @Test
     public void testMcpEndpointsRequireActiveToken() throws Exception {
         String token = createToken("auth-test-token",
-                Collections.singletonList(demoMetadata().getModels().get(0).getId()));
+                Collections.singletonList(demoMetadata().getDatabaseId()));
 
         assertEquals(401, rawMcpStatus(null, "/mcp"));
         assertEquals(401, rawMcpStatus("mcp_not-a-real-token", "/mcp"));
@@ -268,24 +297,29 @@ public class McpServerTest extends BaseApplication {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     public void testTokenCrudMasksAndRotatesSecret() throws Exception {
-        Long modelId = demoMetadata().getModels().get(0).getId();
-        Map<String, Object> created = apiPost("/api/semantic/mcpToken/create",
-                Map.of("name", "crud-token", "modelIds", Collections.singletonList(modelId)));
-        assertEquals(200, created.get("code"), String.valueOf(created.get("msg")));
-        @SuppressWarnings("unchecked")
-        Map<String, Object> createdData = (Map<String, Object>) created.get("data");
+        DatasourceMetadataResp metadata = demoMetadata();
+        Long databaseId = metadata.getDatabaseId();
+        Map<String, Object> createdData =
+                createTokenData("crud-token", Collections.singletonList(databaseId));
         Long id = ((Number) createdData.get("id")).longValue();
-        User adminUser = DataUtils.getUser();
-        cleanups.add(() -> mcpTokenService.deleteToken(id, adminUser));
         String plainToken = (String) createdData.get("token");
         assertNotNull(plainToken);
         assertTrue(plainToken.startsWith("mcp_"));
         assertNotEquals(plainToken, createdData.get("maskedToken"));
         assertTrue(((String) createdData.get("maskedToken")).contains("****"));
+        assertEquals(Collections.singletonList(databaseId.intValue()),
+                ((List<?>) createdData.get("databaseIds")).stream()
+                        .map(value -> ((Number) value).intValue()).collect(Collectors.toList()));
+        List<Map<String, Object>> createdDatabases =
+                (List<Map<String, Object>>) createdData.get("databases");
+        assertEquals(1, createdDatabases.size());
+        assertEquals("S2数据库DEMO", createdDatabases.get(0).get("name"));
+        assertFalse(createdData.containsKey("modelIds"));
+        assertFalse(createdData.containsKey("models"));
 
         Map<String, Object> listed = apiGet("/api/semantic/mcpToken/list");
-        @SuppressWarnings("unchecked")
         List<Map<String, Object>> items = (List<Map<String, Object>>) listed.get("data");
         Map<String, Object> item =
                 items.stream().filter(entry -> id.equals(((Number) entry.get("id")).longValue()))
@@ -294,8 +328,15 @@ public class McpServerTest extends BaseApplication {
         String maskedToken = (String) item.get("maskedToken");
         assertTrue(maskedToken.startsWith(plainToken.substring(0, 8)));
         assertTrue(maskedToken.endsWith(plainToken.substring(plainToken.length() - 4)));
-        List<?> databases = (List<?>) item.get("databases");
+        assertEquals(Collections.singletonList(databaseId.intValue()),
+                ((List<?>) item.get("databaseIds")).stream()
+                        .map(value -> ((Number) value).intValue()).collect(Collectors.toList()));
+        List<Map<String, Object>> databases = (List<Map<String, Object>>) item.get("databases");
         assertFalse(databases.isEmpty());
+        assertEquals(databaseId, ((Number) databases.get(0).get("id")).longValue());
+        assertEquals("S2数据库DEMO", databases.get(0).get("name"));
+        assertFalse(item.containsKey("modelIds"));
+        assertFalse(item.containsKey("models"));
 
         Map<String, Object> rotated = apiPost("/api/semantic/mcpToken/" + id + "/rotate", Map.of());
         @SuppressWarnings("unchecked")
@@ -310,19 +351,85 @@ public class McpServerTest extends BaseApplication {
     }
 
     @Test
+    public void testTokenCreateRequiresNameAndAtLeastOneDatasource() throws Exception {
+        Long databaseId = demoMetadata().getDatabaseId();
+        int before = ((List<?>) apiGet("/api/semantic/mcpToken/list").get("data")).size();
+
+        Map<String, Object> noName = apiPost("/api/semantic/mcpToken/create",
+                Map.of("databaseIds", List.of(databaseId)));
+        assertNotEquals(200, noName.get("code"));
+
+        Map<String, Object> blankName = apiPost("/api/semantic/mcpToken/create",
+                Map.of("name", "   ", "databaseIds", List.of(databaseId)));
+        assertNotEquals(200, blankName.get("code"));
+
+        Map<String, Object> noDatasource =
+                apiPost("/api/semantic/mcpToken/create", Map.of("name", "no-datasource"));
+        assertNotEquals(200, noDatasource.get("code"));
+
+        Map<String, Object> emptyDatasource = apiPost("/api/semantic/mcpToken/create",
+                Map.of("name", "empty-datasource", "databaseIds", List.of()));
+        assertNotEquals(200, emptyDatasource.get("code"));
+
+        int after = ((List<?>) apiGet("/api/semantic/mcpToken/list").get("data")).size();
+        assertEquals(before, after);
+
+        Map<String, Object> nonAdminList =
+                apiGetAs(jwtFor("tom", 3L, 0), "/api/semantic/mcpToken/list");
+        assertNotEquals(200, nonAdminList.get("code"));
+    }
+
+    @Test
+    public void testUpdatingBindingTakesEffectForExistingToken() throws Exception {
+        DatasourceMetadataResp metadata = demoMetadata();
+        Long demoDatabaseId = metadata.getDatabaseId();
+        DatabaseResp otherDatabase = createTestDatabase();
+        String token =
+                createToken("rebind-token", Collections.singletonList(otherDatabase.getId()));
+        Long id = tokenIdOf(token);
+
+        try (McpSyncClient client = streamableClient(token)) {
+            client.initialize();
+            List<Map<String, Object>> datasources = listDatasources(client);
+            assertEquals(1, datasources.size());
+            assertEquals(otherDatabase.getId(),
+                    ((Number) datasources.get(0).get("id")).longValue());
+        }
+
+        Map<String, Object> rebound = apiPut("/api/semantic/mcpToken/update",
+                Map.of("id", id, "databaseIds", List.of(demoDatabaseId)));
+        assertEquals(200, rebound.get("code"), String.valueOf(rebound.get("msg")));
+
+        assertEquals(Set.of(demoDatabaseId),
+                mcpTokenService.resolveContext(token).getDatabaseIds());
+        try (McpSyncClient client = streamableClient(token)) {
+            client.initialize();
+            List<Map<String, Object>> datasources = listDatasources(client);
+            assertEquals(1, datasources.size());
+            assertEquals(demoDatabaseId, ((Number) datasources.get(0).get("id")).longValue());
+        }
+
+        Map<String, Object> clearBinding =
+                apiPut("/api/semantic/mcpToken/update", Map.of("id", id, "databaseIds", List.of()));
+        assertNotEquals(200, clearBinding.get("code"));
+        assertEquals(Set.of(demoDatabaseId),
+                mcpTokenService.resolveContext(token).getDatabaseIds());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     public void testBothTransportsShareToolsAndScopeFiltering() throws Exception {
         DatasourceMetadataResp metadata = demoMetadata();
         Long databaseId = metadata.getDatabaseId();
-        Long boundModelId = metadata.getModels().get(0).getId();
         DatabaseResp otherDatabase = createTestDatabase();
-        String token = createToken("transport-test-token", Collections.singletonList(boundModelId));
+        String token = createToken("transport-test-token", Collections.singletonList(databaseId));
 
         Map<String, Object> scopeForbiddenArgs = new LinkedHashMap<>();
         scopeForbiddenArgs.put("databaseId", otherDatabase.getId());
 
         List<String> toolNamesByTransport = new ArrayList<>();
         List<String> datasourceIdsByTransport = new ArrayList<>();
-        List<String> metadataModelsByTransport = new ArrayList<>();
+        List<String> metadataByTransport = new ArrayList<>();
 
         for (McpSyncClient client : new McpSyncClient[] {streamableClient(token),
                         sseClient(token)}) {
@@ -334,112 +441,153 @@ public class McpServerTest extends BaseApplication {
                 assertEquals(EXPECTED_TOOLS.size(), names.size());
                 toolNamesByTransport.add(String.join(",", names));
 
-                CallToolResult datasources = callTool(client, "list_datasources", Map.of());
-                assertFalse(isError(datasources), textOf(datasources));
-                List<Map<String, Object>> datasourceList = objectMapper.readValue(
-                        textOf(datasources), new TypeReference<List<Map<String, Object>>>() {});
+                List<Map<String, Object>> datasourceList = listDatasources(client);
+                datasourceIdsByTransport.add(String.valueOf(datasourceList));
                 assertEquals(1, datasourceList.size());
                 assertEquals(databaseId, ((Number) datasourceList.get(0).get("id")).longValue());
-                datasourceIdsByTransport.add(String.valueOf(datasourceList));
 
                 CallToolResult metadataResult = callTool(client, "get_datasource_metadata",
                         Map.of("databaseId", databaseId));
                 assertFalse(isError(metadataResult), textOf(metadataResult));
-                Map<String, Object> metadataJson = objectMapper.readValue(textOf(metadataResult),
-                        new TypeReference<Map<String, Object>>() {});
-                @SuppressWarnings("unchecked")
+                Map<String, Object> metadataJson = parseObject(textOf(metadataResult));
                 List<Map<String, Object>> models =
                         (List<Map<String, Object>>) metadataJson.get("models");
-                assertEquals(1, models.size());
-                assertEquals(boundModelId, ((Number) models.get(0).get("id")).longValue());
-                metadataModelsByTransport.add(models.get(0).get("id").toString());
+                assertEquals(metadata.getModels().size(), models.size());
+                List<?> relations = (List<?>) metadataJson.get("relations");
+                assertEquals(metadata.getRelations().size(), relations.size());
+                metadataByTransport.add(String.join(",",
+                        models.stream().map(model -> String.valueOf(model.get("id")))
+                                .collect(Collectors.toList())));
 
                 CallToolResult forbidden =
                         callTool(client, "get_datasource_metadata", scopeForbiddenArgs);
                 assertTrue(isError(forbidden));
                 assertTrue(textOf(forbidden).contains("未授权"));
-
-                metadata.getModels().stream().filter(model -> !boundModelId.equals(model.getId()))
-                        .findFirst().ifPresent(otherModel -> {
-                            CallToolResult outOfScopeModel = callTool(client,
-                                    "get_datasource_metadata",
-                                    Map.of("databaseId", databaseId, "modelId", otherModel.getId()));
-                            assertTrue(isError(outOfScopeModel));
-                            assertTrue(textOf(outOfScopeModel).contains("未授权"));
-                        });
             }
         }
         assertEquals(toolNamesByTransport.get(0), toolNamesByTransport.get(1));
         assertEquals(datasourceIdsByTransport.get(0), datasourceIdsByTransport.get(1));
-        assertEquals(metadataModelsByTransport.get(0), metadataModelsByTransport.get(1));
+        assertEquals(metadataByTransport.get(0), metadataByTransport.get(1));
     }
 
     @Test
-    public void testWriteToolsEnforceModelScope() throws Exception {
+    @SuppressWarnings("unchecked")
+    public void testWriteToolsScopedByDatasource() throws Exception {
         DatasourceMetadataResp metadata = demoMetadata();
         Long databaseId = metadata.getDatabaseId();
         assertTrue(metadata.getModels().size() >= 2, "demo database should hold multiple models");
-        Long boundModelId = metadata.getModels().get(0).getId();
-        Long otherModelId = metadata.getModels().get(1).getId();
-        String token = createToken("scope-test-token", Collections.singletonList(boundModelId));
+        Long firstModelId = metadata.getModels().get(0).getId();
+        Long secondModelId = metadata.getModels().get(1).getId();
+        DatabaseResp otherDatabase = createTestDatabase();
+        String token = createToken("scope-test-token", Collections.singletonList(databaseId));
+        String otherToken = createToken("other-scope-test-token",
+                Collections.singletonList(otherDatabase.getId()));
+        String originalDescription = metadata.getModels().get(1).getDescription();
 
-        try (McpSyncClient client = streamableClient(token)) {
-            client.initialize();
+        try {
+            try (McpSyncClient client = streamableClient(token)) {
+                client.initialize();
 
-            CallToolResult outOfScopeUpdate =
-                    callTool(client, "update_model", Map.of("databaseId", databaseId, "modelId",
-                            otherModelId, "changes", Map.of("description", "should be rejected")));
-            assertTrue(isError(outOfScopeUpdate));
-            assertTrue(textOf(outOfScopeUpdate).contains("未授权"));
+                // any model of a bound datasource is writable
+                CallToolResult inScopeUpdate = callTool(client, "update_model",
+                        Map.of("databaseId", databaseId, "modelId", secondModelId, "changes",
+                                Map.of("description", "updated by mcp scope test")));
+                assertFalse(isError(inScopeUpdate), textOf(inScopeUpdate));
+                assertEquals("updated by mcp scope test",
+                        datasourceMetadataService.getMetadata(databaseId, DataUtils.getUser())
+                                .getModels().stream()
+                                .filter(model -> secondModelId.equals(model.getId())).findFirst()
+                                .orElseThrow().getDescription());
 
-            CallToolResult outOfScopeStatus = callTool(client, "update_model_status",
-                    Map.of("databaseId", databaseId, "modelIds",
-                            Collections.singletonList(otherModelId), "status", "OFFLINE"));
-            assertTrue(isError(outOfScopeStatus));
-            assertTrue(textOf(outOfScopeStatus).contains("未授权"));
+                CallToolResult statusUpdate = callTool(client, "update_model_status",
+                        Map.of("databaseId", databaseId, "modelIds",
+                                Collections.singletonList(secondModelId), "status", "ONLINE"));
+                assertFalse(isError(statusUpdate), textOf(statusUpdate));
 
-            CallToolResult filteredMetrics = callTool(client, "get_datasource_metadata",
-                    Map.of("databaseId", databaseId, "entity", "METRIC"));
-            assertFalse(isError(filteredMetrics), textOf(filteredMetrics));
-            Map<String, Object> metricsJson = objectMapper.readValue(textOf(filteredMetrics),
-                    new TypeReference<Map<String, Object>>() {});
-            @SuppressWarnings("unchecked")
-            List<Map<String, Object>> metrics =
-                    (List<Map<String, Object>>) metricsJson.get("metrics");
-            for (Map<String, Object> metric : metrics) {
-                assertEquals(boundModelId, ((Number) metric.get("modelId")).longValue());
+                // metrics and dimensions can be created under any model of the bound datasource
+                long suffix = System.currentTimeMillis();
+                CallToolResult createdMetric = callTool(client, "create_metric",
+                        Map.of("databaseId", databaseId, "modelId", secondModelId, "payload",
+                                Map.of("name", "mcp指标" + suffix, "bizName", "mcp_metric_" + suffix,
+                                        "expr", "pv", "defaultAgg", "SUM")));
+                assertFalse(isError(createdMetric), textOf(createdMetric));
+                Long metricId = createdId(createdMetric);
+                CallToolResult deletedMetric = callTool(client, "delete_metric",
+                        Map.of("databaseId", databaseId, "metricId", metricId));
+                assertFalse(isError(deletedMetric), textOf(deletedMetric));
+
+                CallToolResult createdDimension = callTool(client, "create_dimension",
+                        Map.of("databaseId", databaseId, "modelId", secondModelId, "payload",
+                                Map.of("name", "mcp维度" + suffix, "bizName", "mcp_dim_" + suffix,
+                                        "expr", "department")));
+                assertFalse(isError(createdDimension), textOf(createdDimension));
+                Long dimensionId = createdId(createdDimension);
+                CallToolResult deletedDimension = callTool(client, "delete_dimension",
+                        Map.of("databaseId", databaseId, "dimensionId", dimensionId));
+                assertFalse(isError(deletedDimension), textOf(deletedDimension));
+
+                // model relations between two models of the bound datasource can be maintained
+                Map<String, Object> relationPayload = new LinkedHashMap<>();
+                relationPayload.put("fromModelId", firstModelId);
+                relationPayload.put("toModelId", secondModelId);
+                relationPayload.put("joinType", "left join");
+                relationPayload.put("joinConditions", Collections.singletonList(Map.of("leftField",
+                        "user_name", "rightField", "user_name", "operator", "EQUALS")));
+                CallToolResult createdRelation = callTool(client, "create_model_relation",
+                        Map.of("databaseId", databaseId, "payload", relationPayload));
+                assertFalse(isError(createdRelation), textOf(createdRelation));
+                Long relationId = createdId(createdRelation);
+                assertNotNull(relationId);
+
+                Map<String, Object> relationChanges = new LinkedHashMap<>();
+                relationChanges.put("id", relationId);
+                relationChanges.put("joinType", "inner join");
+                CallToolResult updatedRelation = callTool(client, "update_model_relation",
+                        Map.of("databaseId", databaseId, "payload", relationChanges));
+                assertFalse(isError(updatedRelation), textOf(updatedRelation));
+
+                CallToolResult deletedRelation = callTool(client, "delete_model_relation",
+                        Map.of("databaseId", databaseId, "relationId", relationId));
+                assertFalse(isError(deletedRelation), textOf(deletedRelation));
             }
 
-            List<Map<String, Object>> otherMetrics = metadata.getModels().stream()
-                    .filter(model -> otherModelId.equals(model.getId()))
-                    .flatMap(model -> model.getMetrics().stream()).map(metric -> {
-                        Map<String, Object> item = new LinkedHashMap<>();
-                        item.put("id", metric.getId());
-                        return item;
-                    }).collect(Collectors.toList());
-            if (!otherMetrics.isEmpty()) {
-                Long otherMetricId = ((Number) otherMetrics.get(0).get("id")).longValue();
-                CallToolResult outOfScopeMetric = callTool(client, "delete_metric",
-                        Map.of("databaseId", databaseId, "metricId", otherMetricId));
-                assertTrue(isError(outOfScopeMetric));
-                assertTrue(textOf(outOfScopeMetric).contains("未授权"));
-            }
+            // a token bound to another datasource cannot touch the demo datasource
+            try (McpSyncClient otherClient = streamableClient(otherToken)) {
+                otherClient.initialize();
+                CallToolResult forbiddenUpdate = callTool(otherClient, "update_model",
+                        Map.of("databaseId", databaseId, "modelId", secondModelId, "changes",
+                                Map.of("description", "should be rejected")));
+                assertTrue(isError(forbiddenUpdate));
+                assertTrue(textOf(forbiddenUpdate).contains("未授权"));
 
-            CallToolResult inScopeUpdate = callTool(client, "update_model",
-                    Map.of("databaseId", databaseId, "modelId", boundModelId, "changes",
-                            Map.of("description", "updated by mcp scope test")));
-            assertFalse(isError(inScopeUpdate), textOf(inScopeUpdate));
-            assertEquals("updated by mcp scope test",
-                    datasourceMetadataService.getMetadata(databaseId, DataUtils.getUser())
-                            .getModels().stream()
-                            .filter(model -> boundModelId.equals(model.getId())).findFirst()
-                            .orElseThrow().getDescription());
+                CallToolResult forbiddenStatus = callTool(otherClient, "update_model_status",
+                        Map.of("databaseId", databaseId, "modelIds",
+                                Collections.singletonList(secondModelId), "status", "OFFLINE"));
+                assertTrue(isError(forbiddenStatus));
+                assertTrue(textOf(forbiddenStatus).contains("未授权"));
+
+                CallToolResult forbiddenMetadata = callTool(otherClient, "get_datasource_metadata",
+                        Map.of("databaseId", databaseId));
+                assertTrue(isError(forbiddenMetadata));
+                assertTrue(textOf(forbiddenMetadata).contains("未授权"));
+
+                Long demoMetricId = metadata.getModels().stream()
+                        .filter(model -> model.getMetrics() != null
+                                && !model.getMetrics().isEmpty())
+                        .findFirst().orElseThrow().getMetrics().get(0).getId();
+                CallToolResult forbiddenDeleteMetric = callTool(otherClient, "delete_metric",
+                        Map.of("databaseId", databaseId, "metricId", demoMetricId));
+                assertTrue(isError(forbiddenDeleteMetric));
+                assertTrue(textOf(forbiddenDeleteMetric).contains("未授权"));
+                assertTrue(datasourceMetadataService.getMetadata(databaseId, DataUtils.getUser())
+                        .getModels().stream().flatMap(model -> model.getMetrics().stream())
+                        .anyMatch(metric -> demoMetricId.equals(metric.getId())));
+            }
         } finally {
             Map<String, Object> revert = new LinkedHashMap<>();
-            revert.put("description", metadata.getModels().get(0).getDescription() == null ? ""
-                    : metadata.getModels().get(0).getDescription());
+            revert.put("description", originalDescription == null ? "" : originalDescription);
             try {
-                datasourceMetadataService.updateModel(databaseId, boundModelId, revert,
+                datasourceMetadataService.updateModel(databaseId, secondModelId, revert,
                         DataUtils.getUser());
             } catch (Exception ignored) {
                 // best effort restore
@@ -472,8 +620,10 @@ public class McpServerTest extends BaseApplication {
         assertNotEquals(200, syncResp.get("code"));
         assertTrue(String.valueOf(syncResp.get("msg")).contains("权限"));
 
-        assertEquals(200, apiGetAs(tomJwt,
-                "/api/semantic/datasourceSchema/list?databaseId=" + database.getId()).get("code"));
+        assertEquals(200,
+                apiGetAs(tomJwt,
+                        "/api/semantic/datasourceSchema/list?databaseId=" + database.getId())
+                                .get("code"));
     }
 
     @Test
@@ -488,9 +638,10 @@ public class McpServerTest extends BaseApplication {
                 datasourceMetadataService.createModel(database.getId(), modelPayload, admin);
         cleanups.add(() -> datasourceMetadataService.deleteModel(database.getId(), model.getId(),
                 admin));
-        String token = createToken("table-schema-token", Collections.singletonList(model.getId()));
+        String token =
+                createToken("table-schema-token", Collections.singletonList(database.getId()));
         String demoToken = createToken("table-schema-demo-token",
-                Collections.singletonList(demoMetadata().getModels().get(0).getId()));
+                Collections.singletonList(demoMetadata().getDatabaseId()));
 
         String tableName = "mcp_sync_table";
         try (Connection connection = dataSource.getConnection();

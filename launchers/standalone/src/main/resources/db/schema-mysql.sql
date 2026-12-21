@@ -550,7 +550,7 @@ CREATE TABLE IF NOT EXISTS `s2_mcp_token` (
     `id` bigint(20) NOT NULL AUTO_INCREMENT,
     `name` varchar(128) NOT NULL COMMENT '名称',
     `token` varchar(128) NOT NULL COMMENT 'token',
-    `model_ids` text DEFAULT NULL COMMENT '绑定的模型ID集合(JSON)',
+    `database_ids` text DEFAULT NULL COMMENT '绑定的数据源ID集合(JSON)',
     `status` int NOT NULL DEFAULT 1 COMMENT '状态 1启用 2停用',
     `created_at` datetime NOT NULL COMMENT '创建时间',
     `created_by` varchar(100) NOT NULL COMMENT '创建人',

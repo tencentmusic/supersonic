@@ -19,10 +19,6 @@ public class McpTokenResp {
     /** plaintext token, only returned on create/rotate */
     private String token;
 
-    private List<Long> modelIds = new ArrayList<>();
-
-    private List<McpTokenModelResp> models = new ArrayList<>();
-
     private List<Long> databaseIds = new ArrayList<>();
 
     private List<McpTokenDatasourceResp> databases = new ArrayList<>();

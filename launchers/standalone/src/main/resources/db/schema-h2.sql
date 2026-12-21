@@ -565,7 +565,7 @@ CREATE TABLE IF NOT EXISTS `s2_mcp_token` (
    `id` INT NOT NULL AUTO_INCREMENT,
    `name` varchar(128) NOT NULL,
    `token` varchar(128) NOT NULL,
-   `model_ids` text DEFAULT NULL,
+   `database_ids` text DEFAULT NULL,
    `status` INT NOT NULL DEFAULT 1, -- 1 enabled, 2 disabled
    `created_at` TIMESTAMP NOT NULL,
    `created_by` varchar(100) NOT NULL,
