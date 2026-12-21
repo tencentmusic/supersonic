@@ -20,7 +20,7 @@ mvn test -Dtest=ClassName
 mvn -B package --file pom.xml
 ```
 
-**Requirements:** Java 21, Maven
+**Requirements:** Java 17, Maven
 
 ### Frontend (pnpm/React)
 
