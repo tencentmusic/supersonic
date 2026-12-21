@@ -195,7 +195,6 @@ const McpTokenConfig: React.FC = () => {
       ),
     },
     {
-      dataIndex: 'databases',
       title: '绑定数据源',
       render: (_: any, record: any) => renderBoundDatasources(record),
     },

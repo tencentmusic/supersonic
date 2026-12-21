@@ -61,14 +61,12 @@ public class McpTokenServiceImpl implements McpTokenService {
         if (req == null || StringUtils.isBlank(req.getName())) {
             throw new InvalidArgumentException("Token 名称不能为空");
         }
-        if (req.getDatabaseIds() == null || normalizeDatabaseIds(req.getDatabaseIds()).isEmpty()) {
-            throw new InvalidArgumentException("请至少绑定一个数据源");
-        }
+        List<Long> databaseIds = requireDatabaseBinding(req.getDatabaseIds(), "请至少绑定一个数据源");
         Date now = new Date();
         McpTokenDO entity = new McpTokenDO();
         entity.setName(req.getName().trim());
         entity.setToken(generateToken());
-        entity.setDatabaseIds(JSON.toJSONString(normalizeDatabaseIds(req.getDatabaseIds())));
+        entity.setDatabaseIds(JSON.toJSONString(databaseIds));
         entity.setStatus(req.getStatus() == null ? StatusEnum.ONLINE.getCode() : req.getStatus());
         entity.setCreatedAt(now);
         entity.setCreatedBy(user.getName());
@@ -92,11 +90,8 @@ public class McpTokenServiceImpl implements McpTokenService {
             entity.setName(req.getName().trim());
         }
         if (req.getDatabaseIds() != null) {
-            List<Long> databaseIds = normalizeDatabaseIds(req.getDatabaseIds());
-            if (databaseIds.isEmpty()) {
-                throw new InvalidArgumentException("绑定数据源不能为空");
-            }
-            entity.setDatabaseIds(JSON.toJSONString(databaseIds));
+            entity.setDatabaseIds(
+                    JSON.toJSONString(requireDatabaseBinding(req.getDatabaseIds(), "绑定数据源不能为空")));
         }
         if (req.getStatus() != null) {
             entity.setStatus(req.getStatus());
@@ -172,6 +167,14 @@ public class McpTokenServiceImpl implements McpTokenService {
         return TOKEN_PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
+    private List<Long> requireDatabaseBinding(List<Long> databaseIds, String emptyMessage) {
+        List<Long> normalized = normalizeDatabaseIds(databaseIds);
+        if (normalized.isEmpty()) {
+            throw new InvalidArgumentException(emptyMessage);
+        }
+        return normalized;
+    }
+
     private List<Long> normalizeDatabaseIds(List<Long> databaseIds) {
         Set<Long> result = new LinkedHashSet<>();
         if (databaseIds != null) {
@@ -222,7 +225,7 @@ public class McpTokenServiceImpl implements McpTokenService {
         List<Long> databaseIds = parseDatabaseIds(entity.getDatabaseIds());
         resp.setDatabaseIds(databaseIds);
         for (Long databaseId : databaseIds) {
-            DatabaseResp database = findDatabase(databaseId, entity.getId());
+            DatabaseResp database = findDatabase(databaseId);
             if (database == null) {
                 continue;
             }
@@ -234,14 +237,14 @@ public class McpTokenServiceImpl implements McpTokenService {
         return resp;
     }
 
-    private DatabaseResp findDatabase(Long databaseId, Long tokenId) {
+    private DatabaseResp findDatabase(Long databaseId) {
         if (databaseId == null) {
             return null;
         }
         try {
             return databaseService.getDatabase(databaseId);
         } catch (Exception e) {
-            log.warn("failed to resolve database {} of mcp token {}", databaseId, tokenId, e);
+            log.warn("failed to resolve bound database {} of mcp token", databaseId, e);
             return null;
         }
     }
