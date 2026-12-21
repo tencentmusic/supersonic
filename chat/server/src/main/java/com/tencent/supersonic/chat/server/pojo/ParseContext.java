@@ -19,10 +19,6 @@ public class ParseContext {
     }
 
     public boolean enableNL2SQL() {
-        if (request != null && com.tencent.supersonic.chat.api.pojo.enums.ChatMode.DATASOURCE.name()
-                .equalsIgnoreCase(request.getChatMode())) {
-            return false;
-        }
         return Objects.nonNull(agent) && agent.containsDatasetTool()
                 && response.getSelectedParses().size() == 0;
     }

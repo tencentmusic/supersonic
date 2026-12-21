@@ -54,8 +54,6 @@ type Props = {
   isDebugMode?: boolean;
   currentAgent?: AgentType;
   isLastMessage?: boolean;
-  chatMode?: string;
-  databaseId?: number;
   onMsgDataLoaded?: (data: MsgDataType, valid: boolean, isRefresh?: boolean) => void;
   onUpdateMessageScroll?: () => void;
   onSendMsg?: (msg: string) => void;
@@ -86,8 +84,6 @@ const ChatItem: React.FC<Props> = ({
   currentAgent,
   isDebugMode,
   isLastMessage,
-  chatMode,
-  databaseId,
   onMsgDataLoaded,
   onUpdateMessageScroll,
   onSendMsg,
@@ -144,9 +140,6 @@ const ChatItem: React.FC<Props> = ({
       tip = res.msg;
     } else if (res.code !== 200) {
       tip = SEARCH_EXCEPTION_TIP;
-    } else if (queryMode === 'DATASOURCE_SEMANTIC') {
-      data = res.data;
-      tip = '';
     } else if (queryState !== 'SUCCESS') {
       tip = response && typeof response === 'string' ? response : SEARCH_EXCEPTION_TIP;
     } else if (
@@ -183,10 +176,7 @@ const ChatItem: React.FC<Props> = ({
       setExecuteLoading(true);
     }
     try {
-      const res: any = await chatExecute(msg, conversationId!, parseInfoValue, agentId, true, {
-        chatMode,
-        databaseId,
-      });
+      const res: any = await chatExecute(msg, conversationId!, parseInfoValue, agentId, true);
       const valid = updateData(res);
       onMsgDataLoaded?.(
         {
@@ -198,11 +188,7 @@ const ChatItem: React.FC<Props> = ({
         isRefresh
       );
       const queryId = parseInfoValue.queryId; // 伪流式 大模型输出
-      if (
-        queryId != undefined &&
-        res.data.queryState != 'INVALID' &&
-        res.data.queryMode !== 'DATASOURCE_SEMANTIC'
-      ) {
+      if (queryId != undefined && res.data.queryState != 'INVALID') {
         const getSummary = async (data: any, queryId: number) => {
           const res2: any = await getExecuteSummary(queryId);
           if (res2.data.queryMode == null) {
@@ -249,8 +235,6 @@ const ChatItem: React.FC<Props> = ({
       modelId,
       agentId,
       filters: filter,
-      chatMode,
-      databaseId,
     });
     setParseLoading(false);
     const { code, data } = parseData || {};
@@ -434,8 +418,6 @@ const ChatItem: React.FC<Props> = ({
       parseId,
       queryId,
       parseInfo: parseInfoValue,
-      chatMode,
-      databaseId,
     });
     setParseLoading(false);
     if (code === 200) {
@@ -576,11 +558,6 @@ const ChatItem: React.FC<Props> = ({
                     executeItemNode={executeItemNode}
                     isDeveloper={isDeveloper}
                     renderCustomExecuteNode={renderCustomExecuteNode}
-                    parseId={parseInfo?.id}
-                    agentId={agentId}
-                    conversationId={conversationId}
-                    chatMode={chatMode}
-                    databaseId={databaseId}
                   />
                 </div>
               </Spin>

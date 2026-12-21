@@ -9,7 +9,6 @@ export enum AgentToolTypeEnum {
   NL2SQL_LLM = 'NL2SQL_LLM',
   PLUGIN = 'PLUGIN',
   DATASET = 'DATASET',
-  DATASOURCE = 'DATASOURCE',
 }
 
 export enum QueryModeEnum {
@@ -37,8 +36,6 @@ export type AgentToolType = {
   metricOptions?: MetricOptionType[];
   exampleQuestions?: string[];
   modelIds?: number[];
-  databaseIds?: number[];
-  allowMaintain?: boolean;
 };
 
 export type AgentConfigType = {

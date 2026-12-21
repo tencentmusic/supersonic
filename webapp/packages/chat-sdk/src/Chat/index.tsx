@@ -10,7 +10,7 @@ import {
 import MessageContainer from './MessageContainer';
 import styles from './style.module.less';
 import { ConversationDetailType, MessageItem, MessageTypeEnum, AgentType } from './type';
-import { queryAgentList, queryDatabaseList } from './service';
+import { queryAgentList } from './service';
 import { useThrottleFn } from 'ahooks';
 import Conversation from './Conversation';
 import ChatFooter from './ChatFooter';
@@ -22,51 +22,12 @@ import { HistoryMsgItemType, MsgDataType, SendMsgParamsType } from '../common/ty
 import { getHistoryMsg } from '../service';
 import ShowCase from '../ShowCase';
 import { jsonParse } from '../utils/utils';
-import { ConfigProvider, Drawer, Modal, Row, Col, Space, Switch, Tooltip, Select } from 'antd';
+import { ConfigProvider, Drawer, Modal, Row, Col, Space, Switch, Tooltip } from 'antd';
 import locale from 'antd/locale/zh_CN';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 
 dayjs.locale('zh-cn');
-
-const DEFAULT_DATASOURCE_EXAMPLES = [
-  '这个数据源有哪些模型',
-  '查看该数据源的指标和维度',
-  '这些模型之间有哪些关系',
-];
-
-type DatasourceToolInfo = {
-  databaseIds: number[];
-  allowMaintain: boolean;
-  exampleQuestions: string[];
-};
-
-const getDatasourceToolInfo = (agent?: AgentType): DatasourceToolInfo | undefined => {
-  try {
-    const toolConfig = jsonParse(agent?.toolConfig, {});
-    const tools = (toolConfig?.tools || []).filter((tool: any) => tool.type === 'DATASOURCE');
-    if (!tools.length) {
-      return undefined;
-    }
-    const databaseIds = Array.from(
-      new Set<number>(tools.flatMap((tool: any) => tool.databaseIds || [])),
-    ) as number[];
-    const allowMaintain = tools.some((tool: any) => tool.allowMaintain !== false);
-    const exampleQuestions = tools.flatMap((tool: any) => tool.exampleQuestions || []);
-    return { databaseIds, allowMaintain, exampleQuestions };
-  } catch (e) {
-    return undefined;
-  }
-};
-
-const hasDatasetTool = (agent?: AgentType): boolean => {
-  try {
-    const toolConfig = jsonParse(agent?.toolConfig, {});
-    return (toolConfig?.tools || []).some((tool: any) => tool.type === 'DATASET');
-  } catch (e) {
-    return false;
-  }
-};
 
 type Props = {
   token?: string;
@@ -113,11 +74,6 @@ const Chat: ForwardRefRenderFunction<any, Props> = (
 
   const [isSimpleMode, setIsSimpleMode] = useState<boolean>(false);
   const [isDebugMode, setIsDebugMode] = useState<boolean>(true);
-  const [chatMode, setChatMode] = useState<'DEFAULT' | 'DATASOURCE'>('DEFAULT');
-  const [databaseList, setDatabaseList] = useState<any[]>([]);
-  const [selectedDatabaseId, setSelectedDatabaseId] = useState<number>();
-
-  const datasourceToolInfo = getDatasourceToolInfo(currentAgent);
 
   const conversationRef = useRef<any>();
   const chatFooterRef = useRef<any>();
@@ -185,28 +141,6 @@ const Chat: ForwardRefRenderFunction<any, Props> = (
   useEffect(() => {
     initAgentList();
   }, []);
-
-  useEffect(() => {
-    const info = getDatasourceToolInfo(currentAgent);
-    if (!info) {
-      setChatMode('DEFAULT');
-      setDatabaseList([]);
-      setSelectedDatabaseId(undefined);
-      return;
-    }
-    setChatMode(hasDatasetTool(currentAgent) ? 'DEFAULT' : 'DATASOURCE');
-    setSelectedDatabaseId(info.databaseIds[0]);
-    queryDatabaseList().then((res: any) => {
-      const list = (res?.data || []).filter(
-        (item: any) =>
-          info.databaseIds.includes(item.id) && item.hasUsePermission !== false,
-      );
-      setDatabaseList(list);
-      setSelectedDatabaseId((prev: any) =>
-        list.some((item: any) => item.id === prev) ? prev : list[0]?.id,
-      );
-    });
-  }, [currentAgent?.id]);
 
   useEffect(() => {
     if (token) {
@@ -485,53 +419,8 @@ const Chat: ForwardRefRenderFunction<any, Props> = (
                             </Tooltip>
                           </Space>
                         </Col>
-                        <Col flex="0 1 auto">
-                          {datasourceToolInfo && (
-                            <Space>
-                              <Select
-                                size="small"
-                                style={{ width: 110 }}
-                                value={chatMode}
-                                options={[
-                                  { label: '问数', value: 'DEFAULT' },
-                                  { label: '数据源语义', value: 'DATASOURCE' },
-                                ]}
-                                onChange={(value: any) => setChatMode(value)}
-                              />
-                              {chatMode === 'DATASOURCE' && (
-                                <Select
-                                  size="small"
-                                  style={{ minWidth: 160 }}
-                                  placeholder="选择数据源"
-                                  value={selectedDatabaseId}
-                                  options={databaseList.map((database: any) => ({
-                                    label: database.name,
-                                    value: database.id,
-                                  }))}
-                                  onChange={(value: number) => setSelectedDatabaseId(value)}
-                                />
-                              )}
-                            </Space>
-                          )}
-                        </Col>
+                        <Col flex="0 1 118px"></Col>
                       </Row>
-                      {datasourceToolInfo && chatMode === 'DATASOURCE' && (
-                        <div style={{ marginTop: 4, fontSize: 12, color: '#999' }}>
-                          示例:{' '}
-                          {(datasourceToolInfo.exampleQuestions.length
-                            ? datasourceToolInfo.exampleQuestions
-                            : DEFAULT_DATASOURCE_EXAMPLES
-                          ).map((example, index) => (
-                            <a
-                              key={`${example}-${index}`}
-                              style={{ marginRight: 10 }}
-                              onClick={() => onSendMsg(example, messageList)}
-                            >
-                              {example}
-                            </a>
-                          ))}
-                        </div>
-                      )}
                     </div>
                   )}
                   <MessageContainer
@@ -547,8 +436,6 @@ const Chat: ForwardRefRenderFunction<any, Props> = (
                     integrateSystem={integrateSystem}
                     onMsgDataLoaded={onMsgDataLoaded}
                     onSendMsg={onSendMsg}
-                    chatMode={chatMode === 'DATASOURCE' ? 'DATASOURCE' : undefined}
-                    databaseId={chatMode === 'DATASOURCE' ? selectedDatabaseId : undefined}
                   />
                   {!noInput && (
                     <ChatFooter
