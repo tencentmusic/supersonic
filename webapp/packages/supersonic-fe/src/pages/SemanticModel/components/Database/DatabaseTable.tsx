@@ -159,6 +159,7 @@ const DatabaseTable: React.FC<Props> = ({}) => {
           open={!!syncDatabase}
           databaseId={syncDatabase.id}
           databaseName={syncDatabase.name}
+          username={syncDatabase.username}
           onCancel={() => {
             setSyncDatabase(null);
           }}

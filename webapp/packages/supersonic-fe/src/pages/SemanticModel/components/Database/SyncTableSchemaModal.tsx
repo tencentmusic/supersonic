@@ -1,4 +1,4 @@
-import { Button, Input, message, Modal, Select, Space, Table, Typography } from 'antd';
+import { Button, Input, message, Modal, Select, Space, Table, Tooltip, Typography } from 'antd';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   deleteSyncedTableSchema,
@@ -15,15 +15,33 @@ type Props = {
   open: boolean;
   databaseId: number;
   databaseName?: string;
+  username?: string;
   onCancel: () => void;
 };
 
-const pickDefaultDb = (names: string[]) => {
-  const usable = names.filter((name) => name && name.toUpperCase() !== 'INFORMATION_SCHEMA');
+// 默认选库规则：用户名同名库（忽略大小写）> 第一个非系统库 > 列表第一个 > 空
+export const pickDefaultDb = (names: string[], username?: string): string => {
+  if (!names || !names.length) {
+    return '';
+  }
+  const uname = (username || '').trim().toLowerCase();
+  if (uname) {
+    const matched = names.find((name) => name && name.trim().toLowerCase() === uname);
+    if (matched) {
+      return matched;
+    }
+  }
+  const usable = names.filter((name) => name && name.trim().toUpperCase() !== 'INFORMATION_SCHEMA');
   return usable.length ? usable[0] : names[0];
 };
 
-const SyncTableSchemaModal: React.FC<Props> = ({ open, databaseId, databaseName, onCancel }) => {
+const SyncTableSchemaModal: React.FC<Props> = ({
+  open,
+  databaseId,
+  databaseName,
+  username,
+  onCancel,
+}) => {
   const [catalogs, setCatalogs] = useState<string[]>([]);
   const [catalog, setCatalog] = useState<string>('');
   const [dbs, setDbs] = useState<string[]>([]);
@@ -62,7 +80,7 @@ const SyncTableSchemaModal: React.FC<Props> = ({ open, databaseId, databaseName,
     const { code, data } = await getDbNames(databaseId, nextCatalog);
     const names: string[] = code === 200 && Array.isArray(data) ? data : [];
     setDbs(names);
-    const nextDb = pickDefaultDb(names) || '';
+    const nextDb = pickDefaultDb(names, username) || '';
     setDb(nextDb);
     await loadTables(nextCatalog, nextDb);
   };
@@ -183,11 +201,16 @@ const SyncTableSchemaModal: React.FC<Props> = ({ open, databaseId, databaseName,
       destroyOnClose
     >
       <Space style={{ marginBottom: 12 }} wrap>
-        <span>Catalog：</span>
+        <Tooltip title="Catalog 是 JDBC 命名空间（catalog → schema → table）的最上层，如 Trino/Presto/StarRocks 的 catalog；Postgres/MySQL 等数据源当前没有 catalog，属正常现象，不影响同步">
+          <span>Catalog：</span>
+        </Tooltip>
         <Select
           style={{ width: 180 }}
           value={catalog || undefined}
           placeholder="选择 catalog"
+          showSearch
+          optionFilterProp="label"
+          notFoundContent="无匹配的 Catalog"
           options={catalogs.map((item) => ({ label: item, value: item }))}
           onChange={async (value) => {
             setCatalog(value);
@@ -199,6 +222,9 @@ const SyncTableSchemaModal: React.FC<Props> = ({ open, databaseId, databaseName,
           style={{ width: 200 }}
           value={db || undefined}
           placeholder="选择库"
+          showSearch
+          optionFilterProp="label"
+          notFoundContent="无匹配的库"
           options={dbs.map((item) => ({ label: item, value: item }))}
           onChange={async (value) => {
             setDb(value);
