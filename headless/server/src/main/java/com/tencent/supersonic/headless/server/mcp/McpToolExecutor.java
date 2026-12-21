@@ -98,7 +98,7 @@ public class McpToolExecutor {
             case "get_table_schema":
                 return getTableSchema(safeArgs, context);
             case "list_domains":
-                return listDomains(safeArgs, context);
+                return listDomains(safeArgs);
             case "create_domain":
                 return createDomain(safeArgs, context);
             case "update_domain":
@@ -343,7 +343,7 @@ public class McpToolExecutor {
         return schema;
     }
 
-    private Object listDomains(Map<String, Object> args, McpTokenContext context) {
+    private Object listDomains(Map<String, Object> args) {
         String keyword = stringValue(args.get("keyword"));
         String needle =
                 StringUtils.isBlank(keyword) ? null : keyword.trim().toLowerCase(Locale.ROOT);
@@ -361,24 +361,18 @@ public class McpToolExecutor {
     }
 
     private Object createDomain(Map<String, Object> args, McpTokenContext context) {
-        String name = stringValue(args.get("name"));
-        String bizName = stringValue(args.get("bizName"));
-        if (StringUtils.isBlank(name)) {
-            throw new InvalidArgumentException("缺少参数 name");
-        }
-        if (StringUtils.isBlank(bizName)) {
-            throw new InvalidArgumentException("缺少参数 bizName");
-        }
+        String name = requireText(args.get("name"), "name");
+        String bizName = requireText(args.get("bizName"), "bizName");
         Long parentId = longValue(args.get("parentId"));
         if (parentId == null) {
             parentId = 0L;
         }
         if (parentId != 0L) {
-            requireDomainExists(parentId, "父级主题域不存在: ");
+            requireDomainExists(parentId, "父级主题域");
         }
         DomainReq domainReq = new DomainReq();
-        domainReq.setName(name.trim());
-        domainReq.setBizName(bizName.trim());
+        domainReq.setName(name);
+        domainReq.setBizName(bizName);
         domainReq.setDescription(stringValue(args.get("description")));
         domainReq.setParentId(parentId);
         DomainResp created = domainService.createDomain(domainReq, mcpUser(context));
@@ -387,7 +381,7 @@ public class McpToolExecutor {
 
     private Object updateDomain(Map<String, Object> args, McpTokenContext context) {
         Long domainId = requireNonNull(longValue(args.get("domainId")), "缺少参数 domainId");
-        DomainResp existing = requireDomainExists(domainId, "主题域不存在: ");
+        DomainResp existing = requireDomainExists(domainId, "主题域");
         DomainUpdateReq domainUpdateReq = new DomainUpdateReq();
         domainUpdateReq.setId(domainId);
         domainUpdateReq.setName(existing.getName());
@@ -401,18 +395,10 @@ public class McpToolExecutor {
         domainUpdateReq.setViewers(existing.getViewers());
         domainUpdateReq.setViewOrgs(existing.getViewOrgs());
         if (args.get("name") != null) {
-            String name = stringValue(args.get("name"));
-            if (StringUtils.isBlank(name)) {
-                throw new InvalidArgumentException("参数 name 不能为空");
-            }
-            domainUpdateReq.setName(name.trim());
+            domainUpdateReq.setName(requireText(args.get("name"), "name"));
         }
         if (args.get("bizName") != null) {
-            String bizName = stringValue(args.get("bizName"));
-            if (StringUtils.isBlank(bizName)) {
-                throw new InvalidArgumentException("参数 bizName 不能为空");
-            }
-            domainUpdateReq.setBizName(bizName.trim());
+            domainUpdateReq.setBizName(requireText(args.get("bizName"), "bizName"));
         }
         if (args.get("description") != null) {
             domainUpdateReq.setDescription(stringValue(args.get("description")));
@@ -423,7 +409,7 @@ public class McpToolExecutor {
                 throw new InvalidArgumentException("父级主题域不能是自己: " + domainId);
             }
             if (parentId != 0L) {
-                requireDomainExists(parentId, "父级主题域不存在: ");
+                requireDomainExists(parentId, "父级主题域");
                 Set<DomainResp> children = domainService.getDomainChildren(List.of(domainId));
                 if (children.stream().anyMatch(child -> Objects.equals(child.getId(), parentId))) {
                     throw new InvalidArgumentException("父级主题域不能是自己的子主题域: " + parentId);
@@ -435,12 +421,20 @@ public class McpToolExecutor {
         return domainItem(domainService.getDomain(domainId));
     }
 
-    private DomainResp requireDomainExists(Long domainId, String missingMessagePrefix) {
+    private DomainResp requireDomainExists(Long domainId, String label) {
         DomainResp domain = domainService.getDomain(domainId);
         if (domain == null) {
-            throw new InvalidArgumentException(missingMessagePrefix + domainId);
+            throw new InvalidArgumentException(label + "不存在: " + domainId);
         }
         return domain;
+    }
+
+    private String requireText(Object value, String paramName) {
+        String text = stringValue(value);
+        if (StringUtils.isBlank(text)) {
+            throw new InvalidArgumentException("缺少参数 " + paramName);
+        }
+        return text.trim();
     }
 
     private boolean domainMatches(DomainResp domain, String lowerKeyword) {

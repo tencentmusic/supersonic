@@ -336,8 +336,9 @@ public class McpServerTest extends BaseApplication {
                             .collect(Collectors.toList()));
 
             long suffix = System.currentTimeMillis();
+            String description = "用于MCP测试的主题域" + suffix;
             Map<String, Object> created = createDomainViaMcp(client, Map.of("name", "MCP域" + suffix,
-                    "bizName", "mcp_domain_" + suffix, "description", "用于MCP测试的主题域"));
+                    "bizName", "mcp_domain_" + suffix, "description", description));
             assertEquals("mcp_domain_" + suffix + "/", created.get("fullPath"));
 
             CallToolResult hit =
@@ -347,10 +348,10 @@ public class McpServerTest extends BaseApplication {
             assertEquals(1, hits.size());
             assertEquals(((Number) created.get("id")).longValue(),
                     ((Number) hits.get(0).get("id")).longValue());
-            assertEquals("用于MCP测试的主题域", hits.get(0).get("description"));
+            assertEquals(description, hits.get(0).get("description"));
 
             CallToolResult hitByDescription =
-                    callTool(client, "list_domains", Map.of("keyword", "用于MCP测试"));
+                    callTool(client, "list_domains", Map.of("keyword", description));
             assertFalse(isError(hitByDescription), textOf(hitByDescription));
             assertEquals(1, parseList(textOf(hitByDescription)).size());
 
@@ -362,7 +363,6 @@ public class McpServerTest extends BaseApplication {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     public void testCreateDomainValidatesAndPersists() throws Exception {
         String token = createToken("domain-create-token",
                 Collections.singletonList(demoMetadata().getDatabaseId()));
@@ -421,6 +421,16 @@ public class McpServerTest extends BaseApplication {
     @SuppressWarnings("unchecked")
     public void testUpdateDomainMergesFieldsAndValidates() throws Exception {
         long suffix = System.currentTimeMillis();
+        // targetParent 先于 domainA 创建，使倒序清理时依次删除子域、domainA、targetParent
+        Map<String, Object> targetParentResp = apiPost("/api/semantic/domain/createDomain",
+                Map.of("name", "MCP目标父域" + suffix, "bizName", "mcp_target_" + suffix));
+        assertEquals(200, targetParentResp.get("code"),
+                String.valueOf(targetParentResp.get("msg")));
+        Long targetParentId =
+                ((Number) ((Map<String, Object>) targetParentResp.get("data")).get("id"))
+                        .longValue();
+        cleanups.add(() -> domainService.deleteDomain(targetParentId));
+
         Map<String, Object> createResp = apiPost("/api/semantic/domain/createDomain", Map.of("name",
                 "MCP改名域" + suffix, "bizName", "mcp_rename_" + suffix, "description", "初始描述"));
         assertEquals(200, createResp.get("code"), String.valueOf(createResp.get("msg")));
@@ -460,6 +470,15 @@ public class McpServerTest extends BaseApplication {
             assertEquals("MCP新名" + suffix, listedDomains.get(0).get("name"));
             assertEquals("更新后的描述", listedDomains.get(0).get("description"));
 
+            // 只改英文名，fullPath 随之变化
+            CallToolResult bizNameResult = callTool(client, "update_domain",
+                    Map.of("domainId", domainAId, "bizName", "mcp_rename2_" + suffix));
+            assertFalse(isError(bizNameResult), textOf(bizNameResult));
+            Map<String, Object> bizRenamed = parseObject(textOf(bizNameResult));
+            assertEquals("mcp_rename2_" + suffix, bizRenamed.get("bizName"));
+            assertEquals("MCP新名" + suffix, bizRenamed.get("name"));
+            assertEquals("mcp_rename2_" + suffix + "/", bizRenamed.get("fullPath"));
+
             CallToolResult unknownDomain =
                     callTool(client, "update_domain", Map.of("domainId", 99999999L, "name", "不存在"));
             assertTrue(isError(unknownDomain));
@@ -475,9 +494,6 @@ public class McpServerTest extends BaseApplication {
             assertTrue(isError(unknownParent));
             assertTrue(textOf(unknownParent).contains("父级"), textOf(unknownParent));
 
-            Map<String, Object> targetParent = createDomainViaMcp(client,
-                    Map.of("name", "MCP目标父域" + suffix, "bizName", "mcp_target_" + suffix));
-            Long targetParentId = ((Number) targetParent.get("id")).longValue();
             Map<String, Object> child = createDomainViaMcp(client, Map.of("name", "MCP子域" + suffix,
                     "bizName", "mcp_child_" + suffix, "parentId", domainAId));
             Long childId = ((Number) child.get("id")).longValue();
@@ -492,7 +508,7 @@ public class McpServerTest extends BaseApplication {
             assertFalse(isError(moveResult), textOf(moveResult));
             Map<String, Object> moved = parseObject(textOf(moveResult));
             assertEquals(targetParentId.longValue(), ((Number) moved.get("parentId")).longValue());
-            assertEquals("mcp_target_" + suffix + "/mcp_rename_" + suffix + "/",
+            assertEquals("mcp_target_" + suffix + "/mcp_rename2_" + suffix + "/",
                     moved.get("fullPath"));
 
             Map<String, Object> webDomain = webDomain(domainAId);
@@ -501,6 +517,14 @@ public class McpServerTest extends BaseApplication {
             assertEquals("MCP新名" + suffix, webDomain.get("name"));
             assertEquals("更新后的描述", webDomain.get("description"));
             assertEquals("admin", webDomain.get("createdBy"));
+
+            // 移回顶层（parentId = 0）
+            CallToolResult moveToTop =
+                    callTool(client, "update_domain", Map.of("domainId", domainAId, "parentId", 0));
+            assertFalse(isError(moveToTop), textOf(moveToTop));
+            Map<String, Object> topLevel = parseObject(textOf(moveToTop));
+            assertEquals(0, ((Number) topLevel.get("parentId")).intValue());
+            assertEquals("mcp_rename2_" + suffix + "/", topLevel.get("fullPath"));
         }
     }
 
@@ -701,6 +725,24 @@ public class McpServerTest extends BaseApplication {
         assertEquals(datasourceIdsByTransport.get(0), datasourceIdsByTransport.get(1));
         assertEquals(metadataByTransport.get(0), metadataByTransport.get(1));
         assertEquals(domainsByTransport.get(0), domainsByTransport.get(1));
+
+        // create_domain / update_domain 在两种传输上都可用
+        long suffix = System.currentTimeMillis();
+        int transportIndex = 0;
+        for (McpSyncClient client : new McpSyncClient[] {streamableClient(token),
+                        sseClient(token)}) {
+            int index = transportIndex++;
+            try (client) {
+                client.initialize();
+                Map<String, Object> createdDomain = createDomainViaMcp(client, Map.of("name",
+                        "MCP传输域" + suffix + index, "bizName", "mcp_transport_" + suffix + index));
+                CallToolResult updatedDomain = callTool(client, "update_domain", Map.of("domainId",
+                        createdDomain.get("id"), "description", "由传输 " + index + " 更新"));
+                assertFalse(isError(updatedDomain), textOf(updatedDomain));
+                assertEquals("由传输 " + index + " 更新",
+                        parseObject(textOf(updatedDomain)).get("description"));
+            }
+        }
     }
 
     @Test
