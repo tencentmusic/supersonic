@@ -64,6 +64,7 @@ const SyncTableSchemaModal: React.FC<Props> = ({
   const loadTables = async (nextCatalog: string, nextDb: string) => {
     if (!nextDb) {
       setTables([]);
+      setSelectedTables([]);
       return;
     }
     setLoadingTables(true);
@@ -201,7 +202,7 @@ const SyncTableSchemaModal: React.FC<Props> = ({
       destroyOnClose
     >
       <Space style={{ marginBottom: 12 }} wrap>
-        <Tooltip title="Catalog 是 JDBC 命名空间（catalog → schema → table）的最上层，如 Trino/Presto/StarRocks 的 catalog；Postgres/MySQL 等数据源当前没有 catalog，属正常现象，不影响同步">
+        <Tooltip title="Catalog 是 JDBC 命名空间（catalog → schema → table）的最上层，如 Trino/Presto/StarRocks 的 catalog；Postgres/MySQL 等数据源不返回 Catalog，属正常现象，不影响同步">
           <span>Catalog：</span>
         </Tooltip>
         <Select
@@ -210,7 +211,7 @@ const SyncTableSchemaModal: React.FC<Props> = ({
           placeholder="选择 catalog"
           showSearch
           optionFilterProp="label"
-          notFoundContent="无匹配的 Catalog"
+          notFoundContent={catalogs.length ? '无匹配的 Catalog' : '该数据源无 Catalog'}
           options={catalogs.map((item) => ({ label: item, value: item }))}
           onChange={async (value) => {
             setCatalog(value);
