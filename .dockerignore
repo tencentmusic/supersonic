@@ -1,0 +1,7 @@
+.git
+.gitignore
+.pi
+**/node_modules
+**/target
+docker/supersonic_pg
+*.log
