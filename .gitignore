@@ -23,3 +23,4 @@ assembly/build/*-SNAPSHOT
 **/node_modules/
 benchmark/res/
 .pi/
+docker/supersonic_pg/
