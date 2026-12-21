@@ -13,6 +13,7 @@ import com.tencent.supersonic.headless.api.pojo.response.DatabaseResp;
 import com.tencent.supersonic.headless.api.pojo.response.DatasourceMetadataResp;
 import com.tencent.supersonic.headless.server.service.DatabaseService;
 import com.tencent.supersonic.headless.server.service.DatasourceMetadataService;
+import com.tencent.supersonic.headless.server.service.DomainService;
 import com.tencent.supersonic.headless.server.service.McpTokenService;
 import com.tencent.supersonic.util.DataUtils;
 import io.modelcontextprotocol.client.McpClient;
@@ -56,13 +57,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 public class McpServerTest extends BaseApplication {
 
-    private static final List<String> EXPECTED_TOOLS =
-            List.of("list_datasources", "get_datasource_metadata", "preview_model_build",
-                    "create_model", "update_model", "delete_model", "update_model_status",
-                    "create_metric", "update_metric", "delete_metric", "update_metric_status",
-                    "create_dimension", "update_dimension", "delete_dimension",
-                    "update_dimension_status", "create_model_relation", "update_model_relation",
-                    "delete_model_relation", "list_table_schemas", "get_table_schema");
+    private static final List<String> EXPECTED_TOOLS = List.of("list_datasources",
+            "get_datasource_metadata", "preview_model_build", "create_model", "update_model",
+            "delete_model", "update_model_status", "create_metric", "update_metric",
+            "delete_metric", "update_metric_status", "create_dimension", "update_dimension",
+            "delete_dimension", "update_dimension_status", "create_model_relation",
+            "update_model_relation", "delete_model_relation", "list_table_schemas",
+            "get_table_schema", "list_domains", "create_domain", "update_domain");
 
     @LocalServerPort
     private int port;
@@ -75,6 +76,9 @@ public class McpServerTest extends BaseApplication {
 
     @Autowired
     private DatabaseService databaseService;
+
+    @Autowired
+    private DomainService domainService;
 
     @Autowired
     private TokenService tokenService;
@@ -278,6 +282,228 @@ public class McpServerTest extends BaseApplication {
         return ((Number) parseObject(textOf(result)).get("id")).longValue();
     }
 
+    private Map<String, Object> createDomainViaMcp(McpSyncClient client, Map<String, Object> args) {
+        CallToolResult result = callTool(client, "create_domain", args);
+        assertFalse(isError(result), textOf(result));
+        Map<String, Object> domain = parseObject(textOf(result));
+        Long id = ((Number) domain.get("id")).longValue();
+        cleanups.add(() -> domainService.deleteDomain(id));
+        return domain;
+    }
+
+    private Map<String, Object> webDomain(Long domainId) throws Exception {
+        Map<String, Object> resp = apiGet("/api/semantic/domain/getDomainList");
+        assertEquals(200, resp.get("code"), String.valueOf(resp.get("msg")));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> domains = (List<Map<String, Object>>) resp.get("data");
+        return domains.stream().filter(entry -> ((Number) entry.get("id")).longValue() == domainId)
+                .findFirst().orElseThrow();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testListDomainsReturnsFlatFilteredList() throws Exception {
+        DatabaseResp otherDatabase = createTestDatabase();
+        String token =
+                createToken("domain-list-token", Collections.singletonList(otherDatabase.getId()));
+        try (McpSyncClient client = streamableClient(token)) {
+            client.initialize();
+
+            // 主题域是全局分组：token 只绑定了其他数据源也能看到全部主题域
+            CallToolResult listResult = callTool(client, "list_domains", Map.of());
+            assertFalse(isError(listResult), textOf(listResult));
+            List<Map<String, Object>> domains = parseList(textOf(listResult));
+            assertTrue(domains.stream()
+                    .anyMatch(domain -> ((Number) domain.get("id")).longValue() == 1L
+                            && "supersonic".equals(domain.get("bizName"))));
+            for (Map<String, Object> domain : domains) {
+                assertTrue(domain.keySet().containsAll(
+                        List.of("id", "name", "bizName", "description", "parentId", "fullPath")),
+                        String.valueOf(domain.keySet()));
+                assertFalse(domain.containsKey("admins"));
+                assertFalse(domain.containsKey("viewers"));
+                assertFalse(domain.containsKey("adminOrgs"));
+                assertFalse(domain.containsKey("viewOrgs"));
+            }
+
+            Map<String, Object> webList = apiGet("/api/semantic/domain/getDomainList");
+            assertEquals(200, webList.get("code"), String.valueOf(webList.get("msg")));
+            List<Map<String, Object>> webDomains = (List<Map<String, Object>>) webList.get("data");
+            assertEquals(
+                    webDomains.stream().map(entry -> ((Number) entry.get("id")).longValue())
+                            .sorted().collect(Collectors.toList()),
+                    domains.stream().map(entry -> ((Number) entry.get("id")).longValue()).sorted()
+                            .collect(Collectors.toList()));
+
+            long suffix = System.currentTimeMillis();
+            Map<String, Object> created = createDomainViaMcp(client, Map.of("name", "MCP域" + suffix,
+                    "bizName", "mcp_domain_" + suffix, "description", "用于MCP测试的主题域"));
+            assertEquals("mcp_domain_" + suffix + "/", created.get("fullPath"));
+
+            CallToolResult hit =
+                    callTool(client, "list_domains", Map.of("keyword", "MCP_DOMAIN_" + suffix));
+            assertFalse(isError(hit), textOf(hit));
+            List<Map<String, Object>> hits = parseList(textOf(hit));
+            assertEquals(1, hits.size());
+            assertEquals(((Number) created.get("id")).longValue(),
+                    ((Number) hits.get(0).get("id")).longValue());
+            assertEquals("用于MCP测试的主题域", hits.get(0).get("description"));
+
+            CallToolResult hitByDescription =
+                    callTool(client, "list_domains", Map.of("keyword", "用于MCP测试"));
+            assertFalse(isError(hitByDescription), textOf(hitByDescription));
+            assertEquals(1, parseList(textOf(hitByDescription)).size());
+
+            CallToolResult miss = callTool(client, "list_domains",
+                    Map.of("keyword", "no_such_domain_kw_" + suffix));
+            assertFalse(isError(miss), textOf(miss));
+            assertTrue(parseList(textOf(miss)).isEmpty());
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testCreateDomainValidatesAndPersists() throws Exception {
+        String token = createToken("domain-create-token",
+                Collections.singletonList(demoMetadata().getDatabaseId()));
+        try (McpSyncClient client = streamableClient(token)) {
+            client.initialize();
+
+            CallToolResult missingName =
+                    callTool(client, "create_domain", Map.of("bizName", "mcp_domain_no_name"));
+            assertTrue(isError(missingName));
+            assertTrue(textOf(missingName).contains("name"), textOf(missingName));
+
+            CallToolResult blankName = callTool(client, "create_domain",
+                    Map.of("name", "   ", "bizName", "mcp_domain_blank_name"));
+            assertTrue(isError(blankName));
+            assertTrue(textOf(blankName).contains("name"), textOf(blankName));
+
+            CallToolResult missingBizName =
+                    callTool(client, "create_domain", Map.of("name", "缺少英文名"));
+            assertTrue(isError(missingBizName));
+            assertTrue(textOf(missingBizName).contains("bizName"), textOf(missingBizName));
+
+            CallToolResult missingParent = callTool(client, "create_domain",
+                    Map.of("name", "孤儿主题域", "bizName", "mcp_domain_orphan", "parentId", 99999999));
+            assertTrue(isError(missingParent));
+            assertTrue(textOf(missingParent).contains("父级"), textOf(missingParent));
+
+            long suffix = System.currentTimeMillis();
+            Map<String, Object> parent = createDomainViaMcp(client, Map.of("name", "MCP父域" + suffix,
+                    "bizName", "mcp_parent_" + suffix, "description", "父级描述"));
+            Long parentId = ((Number) parent.get("id")).longValue();
+            assertEquals(0, ((Number) parent.get("parentId")).intValue());
+            assertEquals("mcp_parent_" + suffix + "/", parent.get("fullPath"));
+
+            Map<String, Object> child = createDomainViaMcp(client, Map.of("name", "MCP子域" + suffix,
+                    "bizName", "mcp_child_" + suffix, "parentId", parentId));
+            assertEquals(parentId.longValue(), ((Number) child.get("parentId")).longValue());
+            assertEquals("mcp_parent_" + suffix + "/mcp_child_" + suffix + "/",
+                    child.get("fullPath"));
+            assertNull(child.get("description"));
+
+            Map<String, Object> webParent = webDomain(parentId);
+            assertEquals("MCP父域" + suffix, webParent.get("name"));
+            assertEquals("mcp_parent_" + suffix, webParent.get("bizName"));
+            assertEquals("父级描述", webParent.get("description"));
+            assertEquals("admin", webParent.get("createdBy"));
+
+            Map<String, Object> webChild = webDomain(((Number) child.get("id")).longValue());
+            assertEquals("MCP子域" + suffix, webChild.get("name"));
+            assertEquals(parentId.longValue(), ((Number) webChild.get("parentId")).longValue());
+            assertEquals("mcp_parent_" + suffix + "/mcp_child_" + suffix + "/",
+                    webChild.get("fullPath"));
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testUpdateDomainMergesFieldsAndValidates() throws Exception {
+        long suffix = System.currentTimeMillis();
+        Map<String, Object> createResp = apiPost("/api/semantic/domain/createDomain", Map.of("name",
+                "MCP改名域" + suffix, "bizName", "mcp_rename_" + suffix, "description", "初始描述"));
+        assertEquals(200, createResp.get("code"), String.valueOf(createResp.get("msg")));
+        Long domainAId =
+                ((Number) ((Map<String, Object>) createResp.get("data")).get("id")).longValue();
+        cleanups.add(() -> domainService.deleteDomain(domainAId));
+
+        String token = createToken("domain-update-token",
+                Collections.singletonList(demoMetadata().getDatabaseId()));
+        try (McpSyncClient client = streamableClient(token)) {
+            client.initialize();
+
+            // 只改名，其余字段保持原值
+            CallToolResult renameResult = callTool(client, "update_domain",
+                    Map.of("domainId", domainAId, "name", "MCP新名" + suffix));
+            assertFalse(isError(renameResult), textOf(renameResult));
+            Map<String, Object> renamed = parseObject(textOf(renameResult));
+            assertEquals("MCP新名" + suffix, renamed.get("name"));
+            assertEquals("mcp_rename_" + suffix, renamed.get("bizName"));
+            assertEquals("初始描述", renamed.get("description"));
+            assertEquals(0, ((Number) renamed.get("parentId")).intValue());
+            assertEquals("mcp_rename_" + suffix + "/", renamed.get("fullPath"));
+
+            // 只改描述，名称保持原值
+            CallToolResult descResult = callTool(client, "update_domain",
+                    Map.of("domainId", domainAId, "description", "更新后的描述"));
+            assertFalse(isError(descResult), textOf(descResult));
+            Map<String, Object> described = parseObject(textOf(descResult));
+            assertEquals("MCP新名" + suffix, described.get("name"));
+            assertEquals("更新后的描述", described.get("description"));
+
+            CallToolResult listed =
+                    callTool(client, "list_domains", Map.of("keyword", "mcp_rename_" + suffix));
+            assertFalse(isError(listed), textOf(listed));
+            List<Map<String, Object>> listedDomains = parseList(textOf(listed));
+            assertEquals(1, listedDomains.size());
+            assertEquals("MCP新名" + suffix, listedDomains.get(0).get("name"));
+            assertEquals("更新后的描述", listedDomains.get(0).get("description"));
+
+            CallToolResult unknownDomain =
+                    callTool(client, "update_domain", Map.of("domainId", 99999999L, "name", "不存在"));
+            assertTrue(isError(unknownDomain));
+            assertTrue(textOf(unknownDomain).contains("不存在"), textOf(unknownDomain));
+
+            CallToolResult selfParent = callTool(client, "update_domain",
+                    Map.of("domainId", domainAId, "parentId", domainAId));
+            assertTrue(isError(selfParent));
+            assertTrue(textOf(selfParent).contains("自己"), textOf(selfParent));
+
+            CallToolResult unknownParent = callTool(client, "update_domain",
+                    Map.of("domainId", domainAId, "parentId", 99999999L));
+            assertTrue(isError(unknownParent));
+            assertTrue(textOf(unknownParent).contains("父级"), textOf(unknownParent));
+
+            Map<String, Object> targetParent = createDomainViaMcp(client,
+                    Map.of("name", "MCP目标父域" + suffix, "bizName", "mcp_target_" + suffix));
+            Long targetParentId = ((Number) targetParent.get("id")).longValue();
+            Map<String, Object> child = createDomainViaMcp(client, Map.of("name", "MCP子域" + suffix,
+                    "bizName", "mcp_child_" + suffix, "parentId", domainAId));
+            Long childId = ((Number) child.get("id")).longValue();
+
+            CallToolResult cycleParent = callTool(client, "update_domain",
+                    Map.of("domainId", domainAId, "parentId", childId));
+            assertTrue(isError(cycleParent));
+            assertTrue(textOf(cycleParent).contains("父级"), textOf(cycleParent));
+
+            CallToolResult moveResult = callTool(client, "update_domain",
+                    Map.of("domainId", domainAId, "parentId", targetParentId));
+            assertFalse(isError(moveResult), textOf(moveResult));
+            Map<String, Object> moved = parseObject(textOf(moveResult));
+            assertEquals(targetParentId.longValue(), ((Number) moved.get("parentId")).longValue());
+            assertEquals("mcp_target_" + suffix + "/mcp_rename_" + suffix + "/",
+                    moved.get("fullPath"));
+
+            Map<String, Object> webDomain = webDomain(domainAId);
+            assertEquals(targetParentId.longValue(),
+                    ((Number) webDomain.get("parentId")).longValue());
+            assertEquals("MCP新名" + suffix, webDomain.get("name"));
+            assertEquals("更新后的描述", webDomain.get("description"));
+            assertEquals("admin", webDomain.get("createdBy"));
+        }
+    }
+
     @Test
     public void testMcpEndpointsRequireActiveToken() throws Exception {
         String token = createToken("auth-test-token",
@@ -430,6 +656,7 @@ public class McpServerTest extends BaseApplication {
         List<String> toolNamesByTransport = new ArrayList<>();
         List<String> datasourceIdsByTransport = new ArrayList<>();
         List<String> metadataByTransport = new ArrayList<>();
+        List<String> domainsByTransport = new ArrayList<>();
 
         for (McpSyncClient client : new McpSyncClient[] {streamableClient(token),
                         sseClient(token)}) {
@@ -463,11 +690,17 @@ public class McpServerTest extends BaseApplication {
                         callTool(client, "get_datasource_metadata", scopeForbiddenArgs);
                 assertTrue(isError(forbidden));
                 assertTrue(textOf(forbidden).contains("未授权"));
+
+                CallToolResult domainResult = callTool(client, "list_domains", Map.of());
+                assertFalse(isError(domainResult), textOf(domainResult));
+                assertFalse(parseList(textOf(domainResult)).isEmpty());
+                domainsByTransport.add(textOf(domainResult));
             }
         }
         assertEquals(toolNamesByTransport.get(0), toolNamesByTransport.get(1));
         assertEquals(datasourceIdsByTransport.get(0), datasourceIdsByTransport.get(1));
         assertEquals(metadataByTransport.get(0), metadataByTransport.get(1));
+        assertEquals(domainsByTransport.get(0), domainsByTransport.get(1));
     }
 
     @Test

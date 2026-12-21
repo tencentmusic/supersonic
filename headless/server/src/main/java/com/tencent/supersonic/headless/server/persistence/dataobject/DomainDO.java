@@ -23,6 +23,9 @@ public class DomainDO {
     /** 父主题域ID */
     private Long parentId;
 
+    /** 主题域描述 */
+    private String description;
+
     /** 主题域状态 */
     private Integer status;
 

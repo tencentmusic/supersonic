@@ -6,24 +6,31 @@ import com.tencent.supersonic.common.pojo.User;
 import com.tencent.supersonic.common.pojo.enums.StatusEnum;
 import com.tencent.supersonic.common.pojo.exception.InvalidArgumentException;
 import com.tencent.supersonic.common.pojo.exception.InvalidPermissionException;
+import com.tencent.supersonic.headless.api.pojo.request.DomainReq;
+import com.tencent.supersonic.headless.api.pojo.request.DomainUpdateReq;
 import com.tencent.supersonic.headless.api.pojo.response.DatabaseResp;
 import com.tencent.supersonic.headless.api.pojo.response.DatasourceMetadataResp;
 import com.tencent.supersonic.headless.api.pojo.response.DatasourceModelMetadata;
 import com.tencent.supersonic.headless.api.pojo.response.DatasourceRelationMetadata;
 import com.tencent.supersonic.headless.api.pojo.response.DatasourceTableSchemaResp;
+import com.tencent.supersonic.headless.api.pojo.response.DomainResp;
 import com.tencent.supersonic.headless.server.pojo.McpTokenContext;
 import com.tencent.supersonic.headless.server.service.DatasourceMetadataService;
 import com.tencent.supersonic.headless.server.service.DatasourceTableSchemaService;
+import com.tencent.supersonic.headless.server.service.DomainService;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /** Executes MCP tool calls within the scope of the calling token. */
 @Slf4j
@@ -32,12 +39,15 @@ public class McpToolExecutor {
 
     private final DatasourceMetadataService datasourceMetadataService;
     private final DatasourceTableSchemaService tableSchemaService;
+    private final DomainService domainService;
     private final ObjectMapper objectMapper;
 
     public McpToolExecutor(DatasourceMetadataService datasourceMetadataService,
-            DatasourceTableSchemaService tableSchemaService, ObjectMapper objectMapper) {
+            DatasourceTableSchemaService tableSchemaService, DomainService domainService,
+            ObjectMapper objectMapper) {
         this.datasourceMetadataService = datasourceMetadataService;
         this.tableSchemaService = tableSchemaService;
+        this.domainService = domainService;
         this.objectMapper = objectMapper;
     }
 
@@ -87,6 +97,12 @@ public class McpToolExecutor {
                 return listTableSchemas(safeArgs, context);
             case "get_table_schema":
                 return getTableSchema(safeArgs, context);
+            case "list_domains":
+                return listDomains(safeArgs, context);
+            case "create_domain":
+                return createDomain(safeArgs, context);
+            case "update_domain":
+                return updateDomain(safeArgs, context);
             default:
                 throw new InvalidArgumentException("未知工具: " + name);
         }
@@ -325,6 +341,128 @@ public class McpToolExecutor {
                     String.format("表结构尚未同步，请先在数据源管理界面同步该表结构: %s.%s", db, table));
         }
         return schema;
+    }
+
+    private Object listDomains(Map<String, Object> args, McpTokenContext context) {
+        String keyword = stringValue(args.get("keyword"));
+        String needle =
+                StringUtils.isBlank(keyword) ? null : keyword.trim().toLowerCase(Locale.ROOT);
+        List<DomainResp> domains = new ArrayList<>(domainService.getDomainList());
+        domains.sort(
+                Comparator.comparingLong(domain -> domain.getId() == null ? 0L : domain.getId()));
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (DomainResp domain : domains) {
+            if (needle != null && !domainMatches(domain, needle)) {
+                continue;
+            }
+            result.add(domainItem(domain));
+        }
+        return result;
+    }
+
+    private Object createDomain(Map<String, Object> args, McpTokenContext context) {
+        String name = stringValue(args.get("name"));
+        String bizName = stringValue(args.get("bizName"));
+        if (StringUtils.isBlank(name)) {
+            throw new InvalidArgumentException("缺少参数 name");
+        }
+        if (StringUtils.isBlank(bizName)) {
+            throw new InvalidArgumentException("缺少参数 bizName");
+        }
+        Long parentId = longValue(args.get("parentId"));
+        if (parentId == null) {
+            parentId = 0L;
+        }
+        if (parentId != 0L) {
+            requireDomainExists(parentId, "父级主题域不存在: ");
+        }
+        DomainReq domainReq = new DomainReq();
+        domainReq.setName(name.trim());
+        domainReq.setBizName(bizName.trim());
+        domainReq.setDescription(stringValue(args.get("description")));
+        domainReq.setParentId(parentId);
+        DomainResp created = domainService.createDomain(domainReq, mcpUser(context));
+        return domainItem(domainService.getDomain(created.getId()));
+    }
+
+    private Object updateDomain(Map<String, Object> args, McpTokenContext context) {
+        Long domainId = requireNonNull(longValue(args.get("domainId")), "缺少参数 domainId");
+        DomainResp existing = requireDomainExists(domainId, "主题域不存在: ");
+        DomainUpdateReq domainUpdateReq = new DomainUpdateReq();
+        domainUpdateReq.setId(domainId);
+        domainUpdateReq.setName(existing.getName());
+        domainUpdateReq.setBizName(existing.getBizName());
+        domainUpdateReq.setDescription(existing.getDescription());
+        domainUpdateReq.setParentId(existing.getParentId());
+        domainUpdateReq.setStatus(existing.getStatus());
+        domainUpdateReq.setIsOpen(existing.getIsOpen());
+        domainUpdateReq.setAdmins(existing.getAdmins());
+        domainUpdateReq.setAdminOrgs(existing.getAdminOrgs());
+        domainUpdateReq.setViewers(existing.getViewers());
+        domainUpdateReq.setViewOrgs(existing.getViewOrgs());
+        if (args.get("name") != null) {
+            String name = stringValue(args.get("name"));
+            if (StringUtils.isBlank(name)) {
+                throw new InvalidArgumentException("参数 name 不能为空");
+            }
+            domainUpdateReq.setName(name.trim());
+        }
+        if (args.get("bizName") != null) {
+            String bizName = stringValue(args.get("bizName"));
+            if (StringUtils.isBlank(bizName)) {
+                throw new InvalidArgumentException("参数 bizName 不能为空");
+            }
+            domainUpdateReq.setBizName(bizName.trim());
+        }
+        if (args.get("description") != null) {
+            domainUpdateReq.setDescription(stringValue(args.get("description")));
+        }
+        Long parentId = longValue(args.get("parentId"));
+        if (parentId != null) {
+            if (parentId.equals(domainId)) {
+                throw new InvalidArgumentException("父级主题域不能是自己: " + domainId);
+            }
+            if (parentId != 0L) {
+                requireDomainExists(parentId, "父级主题域不存在: ");
+                Set<DomainResp> children = domainService.getDomainChildren(List.of(domainId));
+                if (children.stream().anyMatch(child -> Objects.equals(child.getId(), parentId))) {
+                    throw new InvalidArgumentException("父级主题域不能是自己的子主题域: " + parentId);
+                }
+            }
+            domainUpdateReq.setParentId(parentId);
+        }
+        domainService.updateDomain(domainUpdateReq, mcpUser(context));
+        return domainItem(domainService.getDomain(domainId));
+    }
+
+    private DomainResp requireDomainExists(Long domainId, String missingMessagePrefix) {
+        DomainResp domain = domainService.getDomain(domainId);
+        if (domain == null) {
+            throw new InvalidArgumentException(missingMessagePrefix + domainId);
+        }
+        return domain;
+    }
+
+    private boolean domainMatches(DomainResp domain, String lowerKeyword) {
+        for (String field : List.of(StringUtils.defaultString(domain.getName()),
+                StringUtils.defaultString(domain.getBizName()),
+                StringUtils.defaultString(domain.getDescription()))) {
+            if (field.toLowerCase(Locale.ROOT).contains(lowerKeyword)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Map<String, Object> domainItem(DomainResp domain) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("id", domain.getId());
+        item.put("name", domain.getName());
+        item.put("bizName", domain.getBizName());
+        item.put("description", domain.getDescription());
+        item.put("parentId", domain.getParentId());
+        item.put("fullPath", domain.getFullPath());
+        return item;
     }
 
     private Map<String, Object> filterMetadata(Map<String, Object> metadata, String entity,
