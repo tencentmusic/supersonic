@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS `s2_domain` (
     `name` varchar(255) DEFAULT NULL  , -- domain name
     `biz_name` varchar(255) DEFAULT NULL  , -- internal name
     `parent_id` INT DEFAULT '0'  , -- parent domain ID
+    `description` varchar(500) DEFAULT NULL  , -- domain description
     `status` INT NOT NULL  ,
     `created_at` TIMESTAMP DEFAULT NULL  ,
     `created_by` varchar(100) DEFAULT NULL  ,

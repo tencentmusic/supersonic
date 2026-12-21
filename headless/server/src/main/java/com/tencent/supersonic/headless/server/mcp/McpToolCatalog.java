@@ -33,6 +33,12 @@ public final class McpToolCatalog {
     private static final Map<String, Object> RELATION_ID_PROP =
             Map.of("type", "integer", "description", "模型关系 ID");
 
+    private static final Map<String, Object> DOMAIN_ID_PROP =
+            Map.of("type", "integer", "description", "主题域 ID");
+
+    private static final Map<String, Object> DOMAIN_PARENT_PROP =
+            Map.of("type", "integer", "description", "可选，父级主题域 ID；0 表示顶层主题域");
+
     private static final Map<String, Object> STATUS_PROP =
             Map.of("type", List.of("integer", "string"), "description", "状态：ONLINE/OFFLINE 或 1/2");
 
@@ -129,6 +135,24 @@ public final class McpToolCatalog {
                 mapOf("databaseId", DB_PROP, "db", Map.of("type", "string", "description", "库名"),
                         "table", Map.of("type", "string", "description", "表名")),
                 List.of("databaseId", "db", "table"))));
+        tools.add(new ToolDef("list_domains",
+                "列出主题域（id、名称、英文名、描述、父级、完整路径），可按关键词模糊过滤名称/英文名/描述；主题域是全局语义分组，不受数据源绑定限制", schema(
+                        mapOf("keyword",
+                                Map.of("type", "string", "description", "可选，按名称、英文名或描述模糊过滤")),
+                        List.of())));
+        tools.add(new ToolDef("create_domain",
+                "创建主题域：name、bizName 必填，description 可选，parentId 可选（默认 0 顶层）；主题域是全局语义分组，不受数据源绑定限制",
+                schema(mapOf("name", Map.of("type", "string", "description", "主题域名称"), "bizName",
+                        Map.of("type", "string", "description", "主题域英文名"), "description",
+                        Map.of("type", "string", "description", "可选，主题域描述"), "parentId",
+                        DOMAIN_PARENT_PROP), List.of("name", "bizName"))));
+        tools.add(new ToolDef("update_domain",
+                "按 domainId 修改主题域：只更新传入的 name/bizName/description/parentId，未传字段保持原值；主题域是全局语义分组，不受数据源绑定限制",
+                schema(mapOf("domainId", DOMAIN_ID_PROP, "name",
+                        Map.of("type", "string", "description", "可选，主题域名称"), "bizName",
+                        Map.of("type", "string", "description", "可选，主题域英文名"), "description",
+                        Map.of("type", "string", "description", "可选，主题域描述"), "parentId",
+                        DOMAIN_PARENT_PROP), List.of("domainId"))));
         return tools;
     }
 

@@ -221,6 +221,7 @@ CREATE TABLE IF NOT EXISTS s2_domain (
     name varchar(255) DEFAULT NULL,
     biz_name varchar(255) DEFAULT NULL,
     parent_id bigint DEFAULT 0,
+    description varchar(500) DEFAULT NULL,
     status smallint NOT NULL,
     created_at timestamp DEFAULT NULL,
     created_by varchar(100) DEFAULT NULL,
