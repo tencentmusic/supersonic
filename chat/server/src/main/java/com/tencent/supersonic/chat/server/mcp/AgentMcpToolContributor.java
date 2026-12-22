@@ -68,7 +68,9 @@ public class AgentMcpToolContributor implements McpToolContributor, McpToolHandl
                         List.of())));
         tools.add(new ToolDef("create_agent",
                 "【助理管理】创建 Chat BI 助理：name 必填；可选 description、examples（示例问题数组）、"
-                        + "datasetIds（Text2SQL 数据集绑定 ID 数组）、chatAppConfig（提示词配置对象，"
+                        + "datasetIds（Text2SQL 数据集绑定 ID 数组；必须是数据集 id（s2_data_set.id），"
+                        + "模型 id 不能直接当数据集用；建模后需先 create_dataset 建数据集才能在 chat 使用）、"
+                        + "chatAppConfig（提示词配置对象，"
                         + "key 为 app 标识）、admins/viewers/adminOrgs/viewOrgs（用户名/组织 ID 数组）、"
                         + "isOpen/enableSearch/enableFeedback（0/1）；"
                         + "与网页端 REST 走同一服务路径，返回创建后的助理（含 id）",
@@ -141,7 +143,9 @@ public class AgentMcpToolContributor implements McpToolContributor, McpToolHandl
         tools.add(
                 new ToolDef("bind_agent_datasets",
                         "【助理管理】单独更新助理的数据集绑定（toolConfig 中 DATASET 工具的 dataSetIds）："
-                                + "datasetIds 为数据集 ID 数组，空数组表示解绑全部数据集；返回更新后的助理",
+                                + "datasetIds 为数据集 ID 数组，空数组表示解绑全部数据集；"
+                                + "datasetIds 必须是数据集 id（s2_data_set.id），模型 id 不能直接当数据集用；"
+                                + "建模后需先 create_dataset 建数据集才能在 chat 使用；返回更新后的助理",
                         schema(mapOf("agentId", AGENT_ID_PROP, "datasetIds",
                                 Map.of("type", "array", "items", Map.of("type", "integer"),
                                         "description", "数据集 ID 列表，空数组表示解绑")),
