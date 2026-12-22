@@ -65,6 +65,18 @@ import java.util.stream.Collectors;
 @Service
 public class DatasourceMetadataServiceImpl implements DatasourceMetadataService {
 
+    /**
+     * create_model payload 顶层白名单：不在其中的字段一律报参数错误，绝不静默忽略。
+     * 模型定义分支支持 ModelReq/SchemaItem 已知字段；表/SQL 自动构建分支额外支持
+     * ModelBuildReq 的字段（table/tables/sql/catalog/db/dbSchemas/modelBuild 等）。
+     */
+    private static final List<String> CREATE_MODEL_ALLOWED_FIELDS = List.of("name", "bizName",
+            "description", "domainId", "databaseId", "filterSql", "alias", "status",
+            "sensitiveLevel", "isOpen", "drillDownDimensions", "sourceType", "ext", "admins",
+            "adminOrgs", "viewers", "viewOrgs", "modelDetail", "modelBuild", "table", "tables",
+            "sql", "catalog", "db", "dbSchemas", "buildByLLM", "chatModelId", "chatModelConfig",
+            "modelSchema");
+
     private final DatabaseService databaseService;
     private final ModelService modelService;
     private final MetricService metricService;
@@ -177,6 +189,7 @@ public class DatasourceMetadataServiceImpl implements DatasourceMetadataService 
             throws Exception {
         requireEditPermission(databaseId, user);
         JSONObject json = toJson(payload);
+        validateCreateModelPayload(json);
         String modelName = json.getString("name");
         String modelBizName = json.getString("bizName");
         boolean buildFromTableOrSql = json.containsKey("modelBuild")
@@ -204,8 +217,65 @@ public class DatasourceMetadataServiceImpl implements DatasourceMetadataService 
         }
         ModelReq modelReq = toModelReq(json);
         ModelResp modelResp = modelService.createModel(modelReq, user);
+        int createdMetricCount = 0;
+        try {
+            createdMetricCount = createMetricsFromModelDetail(modelResp, json, user);
+        } catch (Exception e) {
+            // 指标落库失败时回滚刚建的模型，避免留下“没有指标的半成品”脏数据
+            try {
+                modelService.deleteModel(modelResp.getId(), user);
+            } catch (Exception cleanupError) {
+                log.warn("Failed to rollback model {} after metric creation failure",
+                        modelResp.getId(), cleanupError);
+            }
+            throw e;
+        }
         refreshMetadata();
-        return modelResp;
+        // 创建过指标时回读最新模型状态，让响应直接反映最终的模型结构
+        return createdMetricCount > 0 ? modelService.getModel(modelResp.getId()) : modelResp;
+    }
+
+    /**
+     * 把 payload 中 modelDetail.metrics 逐个落库，复用 create_metric 同一条服务路径与校验，
+     * 保证两条创建路径行为一致（含“表达式不可含聚合函数”等规则），绝不静默丢弃。
+     */
+    private int createMetricsFromModelDetail(ModelResp model, JSONObject json, User user)
+            throws Exception {
+        JSONObject modelDetailJson = json.getJSONObject("modelDetail");
+        if (modelDetailJson == null) {
+            return 0;
+        }
+        JSONArray metrics = modelDetailJson.getJSONArray("metrics");
+        if (metrics == null || metrics.isEmpty()) {
+            return 0;
+        }
+        Long modelId = model.getId();
+        int created = 0;
+        for (int i = 0; i < metrics.size(); i++) {
+            JSONObject metricJson = metrics.getJSONObject(i);
+            if (metricJson == null) {
+                throw new InvalidArgumentException(
+                        String.format("modelDetail.metrics 第 %d 个元素不是对象", i + 1));
+            }
+            createMetricInternal(modelId, model.getDomainId(), metricJson, user);
+            created++;
+        }
+        return created;
+    }
+
+    private void validateCreateModelPayload(JSONObject json) {
+        List<String> unknown = new ArrayList<>();
+        for (String key : json.keySet()) {
+            if (!CREATE_MODEL_ALLOWED_FIELDS.contains(key)) {
+                unknown.add(key);
+            }
+        }
+        if (!unknown.isEmpty()) {
+            throw new InvalidArgumentException(
+                    String.format("创建模型 payload 包含未知字段: %s；支持的顶层字段为: %s",
+                            String.join(", ", unknown),
+                            String.join(", ", CREATE_MODEL_ALLOWED_FIELDS)));
+        }
     }
 
     @Override
@@ -381,9 +451,24 @@ public class DatasourceMetadataServiceImpl implements DatasourceMetadataService 
     public MetricResp createMetric(Long databaseId, Long modelId, Map<String, Object> payload,
             User user) throws Exception {
         requireEditPermission(databaseId, user);
-        requireModelInDatasource(databaseId, modelId);
-        JSONObject json = toJson(payload);
+        ModelResp model = requireModelInDatasource(databaseId, modelId);
+        MetricResp metricResp =
+                createMetricInternal(modelId, model.getDomainId(), toJson(payload), user);
+        refreshMetadata();
+        return metricResp;
+    }
+
+    /**
+     * 指标创建的统一内部路径：create_metric 工具与 create_model 的 modelDetail.metrics 都走这里。
+     * 契约上未显式传 domainId 时继承所属模型的 domainId（s2_metric 本身不落 domain 列，
+     * 读取侧从所属模型推导 domain，此处显式继承保证语义一致，也兼容未来落库）。
+     */
+    private MetricResp createMetricInternal(Long modelId, Long modelDomainId, JSONObject json,
+            User user) throws Exception {
         json.put("modelId", modelId);
+        if (json.getLong("domainId") == null || json.getLongValue("domainId") == 0L) {
+            json.put("domainId", modelDomainId != null ? modelDomainId : resolveDomainId(user));
+        }
         normalizeAlias(json);
         if (json.get("description") == null) {
             json.put("description", "");
@@ -393,9 +478,7 @@ public class DatasourceMetadataServiceImpl implements DatasourceMetadataService 
         if (metricReq.getExt() == null) {
             metricReq.setExt(new HashMap<>());
         }
-        MetricResp metricResp = metricService.createMetric(metricReq, user);
-        refreshMetadata();
-        return metricResp;
+        return metricService.createMetric(metricReq, user);
     }
 
     @Override
@@ -543,9 +626,14 @@ public class DatasourceMetadataServiceImpl implements DatasourceMetadataService 
     public DimensionResp createDimension(Long databaseId, Long modelId, Map<String, Object> payload,
             User user) throws Exception {
         requireEditPermission(databaseId, user);
-        requireModelInDatasource(databaseId, modelId);
+        ModelResp model = requireModelInDatasource(databaseId, modelId);
         JSONObject json = toJson(payload);
         json.put("modelId", modelId);
+        // 未显式传 domainId 时继承所属模型的 domainId
+        if (json.getLong("domainId") == null || json.getLongValue("domainId") == 0L) {
+            json.put("domainId", model.getDomainId() != null ? model.getDomainId()
+                    : resolveDomainId(user));
+        }
         normalizeDimension(json);
         if (json.get("description") == null) {
             json.put("description", "");

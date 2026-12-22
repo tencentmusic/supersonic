@@ -50,7 +50,11 @@ public final class McpToolCatalog {
                 schema(Map.of(), List.of())));
         tools.add(
                 new ToolDef("get_datasource_metadata",
-                        "查看数据源下的语义元数据：模型（含字段/指标/维度）、指标、维度或模型关系；可按名称/关键词过滤", schema(
+                        "查看数据源下的语义元数据：模型（含字段/指标/维度）、指标、维度或模型关系。"
+                                + "过滤参数真实生效：keyword 对 name/bizName/description 做大小写不敏感的子串匹配；"
+                                + "name 按名称或英文名精确或子串匹配；entity（MODEL/METRIC/DIMENSION/MODEL_RELA）"
+                                + "、modelId、keyword、name 可单独或组合使用；未传 entity 时按模型级过滤并保留命中模型间的关系；"
+                                + "无匹配时返回空集合", schema(
                                 mapOf("databaseId", DB_PROP, "entity",
                                         Map.of("type", "string", "enum",
                                                 List.of("MODEL", "METRIC", "DIMENSION",
@@ -60,16 +64,22 @@ public final class McpToolCatalog {
                                         Map.of("type", "string", "description",
                                                 "可选，按名称或 bizName 过滤"),
                                         "keyword",
-                                        Map.of("type", "string", "description", "可选，模糊过滤关键词"),
+                                        Map.of("type", "string", "description",
+                                                "可选，对 name/bizName/description 做大小写不敏感子串匹配"),
                                         "modelId", Map.of("type", "integer", "description",
-                                                "可选，仅查看某个模型下的指标/维度")),
+                                                "可选，仅查看某个模型（或其下指标/维度）")),
                                 List.of("databaseId"))));
         tools.add(new ToolDef("preview_model_build",
                 "根据表或 SQL 预览自动生成的模型（不改数据库），支持 name/bizName/sql/table/tables/db",
                 schema(mapOf("databaseId", DB_PROP, "payload", PAYLOAD_PROP),
                         List.of("databaseId", "payload"))));
         tools.add(new ToolDef("create_model",
-                "创建模型：payload 可提供 name/bizName/description/domainId/sql/table/tables 或完整 modelDetail",
+                "创建模型。payload 权威形状：{ name, bizName, description?, domainId?, "
+                        + "table | tables | sql（自动构建）或 modelDetail: { queryType, tableQuery | sqlQuery, "
+                        + "dimensions[], metrics[], identifiers[] } }。dimensions 元素：{ name, bizName, expr, "
+                        + "fieldName?, type(categorical|time)?, dateFormat?, dataType?, description?, "
+                        + "isCreateDimension? }；metrics 元素（支持直建并与 dimensions 一样落库）：{ name, bizName, "
+                        + "expr, agg, description? }。出现未知顶层字段会返回参数错误而不是静默忽略",
                 schema(mapOf("databaseId", DB_PROP, "payload", PAYLOAD_PROP),
                         List.of("databaseId", "payload"))));
         tools.add(new ToolDef("update_model",
@@ -84,7 +94,9 @@ public final class McpToolCatalog {
                         Map.of("type", "array", "items", Map.of("type", "integer")), "status",
                         STATUS_PROP), List.of("databaseId", "modelIds", "status"))));
         tools.add(new ToolDef("create_metric",
-                "在指定模型下创建指标：payload 支持 name/bizName/description/expr/defaultAgg/agg、metricDefineType 及定义参数、alias/aliases",
+                "在指定模型下创建指标：payload 支持 name/bizName/description/expr/defaultAgg/agg、"
+                        + "metricDefineType 及定义参数、alias/aliases；未传 domainId 时自动继承所属模型的 domainId，"
+                        + "创建后 get_datasource_metadata(modelId) 立即可见",
                 schema(mapOf("databaseId", DB_PROP, "modelId", MODEL_ID_PROP, "payload",
                         PAYLOAD_PROP), List.of("databaseId", "modelId", "payload"))));
         tools.add(new ToolDef("update_metric",
