@@ -58,6 +58,14 @@ public interface ModelService {
     void updateModelByDimAndMetric(Long modelId, List<DimensionReq> dimensionReqList,
             List<MetricReq> metricReqList, User user);
 
+    /**
+     * 按“旧身份”（更新前的 bizName/name/expr）定位模型内嵌 modelDetail 中的维度条目并原位同步为新值
+     * （issue #32 子项②）：维度改名后内嵌与 s2_dimension 两处表示一致更新，
+     * 不再追加重复条目（避免后续 update_model 从残留旧条目回写旧行）。
+     */
+    void syncDimensionToModelDetail(Long modelId, DimensionReq dimensionReq, String oldBizName,
+            String oldName, String oldExpr, User user);
+
     void deleteModelDetailByDimAndMetric(Long modelId, List<DimensionDO> dimensionReqList,
             List<MetricDO> metricReqList);
 }
