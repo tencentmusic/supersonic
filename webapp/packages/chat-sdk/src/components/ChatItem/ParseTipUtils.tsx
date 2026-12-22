@@ -4,6 +4,25 @@ export const MAX_OPTION_VALUES_COUNT = 2;
 
 export const prefixCls = `${PREFIX_CLS}-item`;
 
+/**
+ * 跨模型数据集的同名维度（如「用户ID」(bizName=user_id) 在多个模型中各存在一个）会被
+ * Schema 映射全量召回，解析卡「下钻维度」展示时按维度名称去重，只保留首个命中的维度，
+ * 避免重复项。仅影响解析卡展示，不影响查询执行与结果。
+ */
+const distinctFieldsByName = (fields?: any[]) => {
+  if (!fields) {
+    return fields;
+  }
+  const seen = new Set<string>();
+  return fields.filter(field => {
+    if (seen.has(field.name)) {
+      return false;
+    }
+    seen.add(field.name);
+    return true;
+  });
+};
+
 export const getTipNode = ({ parseInfo, dimensionFilters, entityInfo }) => {
   const {
     dataSet,
@@ -25,7 +44,9 @@ export const getTipNode = ({ parseInfo, dimensionFilters, entityInfo }) => {
   const { type: agentType, name: agentName } = properties || {};
 
   const fields =
-    queryMode === 'TAG_DETAIL' ? dimensionItems?.concat(metrics || []) : dimensionItems;
+    queryMode === 'TAG_DETAIL'
+      ? distinctFieldsByName(dimensionItems?.concat(metrics || []))
+      : distinctFieldsByName(dimensionItems);
   return (
     <div className={`${prefixCls}-tip-content`}>
       {!!agentType && queryMode !== 'LLM_S2SQL' ? (
