@@ -1594,4 +1594,22 @@ public class McpServerTest extends BaseApplication {
             }
         }
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testDbNamesExcludeSystemSchemas() throws Exception {
+        // 库列表与数据库客户端同口径：不含系统库/系统 schema，业务库保留
+        DatabaseResp database = createTestDatabase();
+        Map<String, Object> resp =
+                apiGet("/api/semantic/database/getDbNames?id=" + database.getId());
+        assertEquals(200, resp.get("code"), String.valueOf(resp.get("msg")));
+        List<String> dbs = (List<String>) resp.get("data");
+        assertNotNull(dbs);
+        assertTrue(dbs.stream().noneMatch(db -> "INFORMATION_SCHEMA".equalsIgnoreCase(db)),
+                "库列表不应包含系统 schema: " + dbs);
+        assertTrue(dbs.stream().anyMatch(db -> "PUBLIC".equalsIgnoreCase(db)),
+                "业务 schema 应保留: " + dbs);
+        assertTrue(dbs.stream().anyMatch(db -> "semantic".equalsIgnoreCase(db)),
+                "业务库应保留: " + dbs);
+    }
 }
