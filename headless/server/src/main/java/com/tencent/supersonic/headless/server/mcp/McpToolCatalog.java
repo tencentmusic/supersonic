@@ -36,6 +36,24 @@ public final class McpToolCatalog {
     private static final Map<String, Object> DOMAIN_ID_PROP =
             Map.of("type", "integer", "description", "主题域 ID");
 
+    private static final Map<String, Object> DATASET_ID_PROP =
+            Map.of("type", "integer", "description", "数据集 ID（s2_data_set.id）");
+
+    private static final Map<String, Object> DATASET_NAME_PROP =
+            Map.of("type", "string", "description", "数据集名称");
+
+    private static final Map<String, Object> DATASET_BIZ_NAME_PROP =
+            Map.of("type", "string", "description", "可选，数据集英文名；缺省与 name 相同");
+
+    private static final Map<String, Object> DATASET_DESCRIPTION_PROP =
+            Map.of("type", "string", "description", "可选，数据集描述");
+
+    private static final Map<String, Object> DATASET_CONFIGS_PROP =
+            Map.of("type", "array", "description",
+                    "模型覆盖配置 [{id: 模型 id, includesAll, dimensions?, metrics?}]；"
+                            + "includesAll=true 覆盖该模型全部维度/指标，否则用 dimensions/metrics 指定纳入的字段 id",
+                    "items", Map.of("type", "object", "additionalProperties", true));
+
     private static final Map<String, Object> DOMAIN_PARENT_PROP =
             Map.of("type", "integer", "description", "可选，父级主题域 ID；0 表示顶层主题域");
 
@@ -181,6 +199,30 @@ public final class McpToolCatalog {
                         Map.of("type", "string", "description", "可选，主题域英文名"), "description",
                         Map.of("type", "string", "description", "可选，主题域描述"), "parentId",
                         DOMAIN_PARENT_PROP), List.of("domainId"))));
+        tools.add(new ToolDef("list_datasets",
+                "列出数据集（id、名称、英文名、描述、所属主题域、覆盖的模型、状态），" + "可按关键词模糊过滤名称/英文名/描述；数据集是 chat 层查询的语义实体，"
+                        + "与主题域一样是全局资源，不受数据源绑定限制",
+                schema(mapOf("keyword",
+                        Map.of("type", "string", "description", "可选，按名称、英文名或描述模糊过滤")), List.of())));
+        tools.add(new ToolDef("create_dataset",
+                "创建数据集：name、domainId、dataSetModelConfigs 必填，bizName/description 可选"
+                        + "（bizName 缺省与 name 相同）；dataSetModelConfigs 为"
+                        + " [{id: 模型 id, includesAll, dimensions?, metrics?}]，id 必须是既有模型 id"
+                        + "（不存在会报错）。建模完成后必须 create_dataset 建数据集才能在 chat 使用："
+                        + "create_agent/bind_agent_datasets 的 datasetIds 必须是此处返回的数据集 id"
+                        + "（s2_data_set.id），模型 id 不能直接当数据集用；返回创建后的数据集（含 id）",
+                schema(mapOf("name", DATASET_NAME_PROP, "bizName", DATASET_BIZ_NAME_PROP,
+                        "description", DATASET_DESCRIPTION_PROP, "domainId", DOMAIN_ID_PROP,
+                        "dataSetModelConfigs", DATASET_CONFIGS_PROP),
+                        List.of("name", "domainId", "dataSetModelConfigs"))));
+        tools.add(new ToolDef("update_dataset",
+                "按 datasetId 更新数据集：只更新传入的 name/bizName/description/dataSetModelConfigs，"
+                        + "未传字段保持原值；dataSetModelConfigs 形状同 create_dataset；" + "返回更新后的数据集",
+                schema(mapOf("datasetId", DATASET_ID_PROP, "name", DATASET_NAME_PROP, "bizName",
+                        DATASET_BIZ_NAME_PROP, "description", DATASET_DESCRIPTION_PROP,
+                        "dataSetModelConfigs", DATASET_CONFIGS_PROP), List.of("datasetId"))));
+        tools.add(new ToolDef("delete_dataset", "删除数据集（软删除，chat 侧立即不可解析）",
+                schema(mapOf("datasetId", DATASET_ID_PROP), List.of("datasetId"))));
         return tools;
     }
 

@@ -6,10 +6,16 @@ import com.tencent.supersonic.common.pojo.User;
 import com.tencent.supersonic.common.pojo.enums.StatusEnum;
 import com.tencent.supersonic.common.pojo.exception.InvalidArgumentException;
 import com.tencent.supersonic.common.pojo.exception.InvalidPermissionException;
+import com.tencent.supersonic.headless.api.pojo.DataSetDetail;
+import com.tencent.supersonic.headless.api.pojo.DataSetModelConfig;
+import com.tencent.supersonic.headless.api.pojo.MetaFilter;
 import com.tencent.supersonic.headless.api.pojo.ModelSchema;
+import com.tencent.supersonic.headless.api.pojo.QueryConfig;
 import com.tencent.supersonic.headless.api.pojo.SemanticColumn;
+import com.tencent.supersonic.headless.api.pojo.request.DataSetReq;
 import com.tencent.supersonic.headless.api.pojo.request.DomainReq;
 import com.tencent.supersonic.headless.api.pojo.request.DomainUpdateReq;
+import com.tencent.supersonic.headless.api.pojo.response.DataSetResp;
 import com.tencent.supersonic.headless.api.pojo.response.DatabaseResp;
 import com.tencent.supersonic.headless.api.pojo.response.DatasourceMetadataResp;
 import com.tencent.supersonic.headless.api.pojo.response.DatasourceModelMetadata;
@@ -18,9 +24,11 @@ import com.tencent.supersonic.headless.api.pojo.response.DatasourceTableSchemaRe
 import com.tencent.supersonic.headless.api.pojo.response.DomainResp;
 import com.tencent.supersonic.headless.api.pojo.response.ModelResp;
 import com.tencent.supersonic.headless.server.pojo.McpTokenContext;
+import com.tencent.supersonic.headless.server.service.DataSetService;
 import com.tencent.supersonic.headless.server.service.DatasourceMetadataService;
 import com.tencent.supersonic.headless.server.service.DatasourceTableSchemaService;
 import com.tencent.supersonic.headless.server.service.DomainService;
+import com.tencent.supersonic.headless.server.service.ModelService;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
@@ -48,14 +56,18 @@ public class McpToolExecutor {
     private final DatasourceMetadataService datasourceMetadataService;
     private final DatasourceTableSchemaService tableSchemaService;
     private final DomainService domainService;
+    private final DataSetService dataSetService;
+    private final ModelService modelService;
     private final ObjectMapper objectMapper;
 
     public McpToolExecutor(DatasourceMetadataService datasourceMetadataService,
             DatasourceTableSchemaService tableSchemaService, DomainService domainService,
-            ObjectMapper objectMapper) {
+            DataSetService dataSetService, ModelService modelService, ObjectMapper objectMapper) {
         this.datasourceMetadataService = datasourceMetadataService;
         this.tableSchemaService = tableSchemaService;
         this.domainService = domainService;
+        this.dataSetService = dataSetService;
+        this.modelService = modelService;
         this.objectMapper = objectMapper;
     }
 
@@ -111,6 +123,14 @@ public class McpToolExecutor {
                 return createDomain(safeArgs, context);
             case "update_domain":
                 return updateDomain(safeArgs, context);
+            case "list_datasets":
+                return listDatasets(safeArgs);
+            case "create_dataset":
+                return createDataset(safeArgs, context);
+            case "update_dataset":
+                return updateDataset(safeArgs, context);
+            case "delete_dataset":
+                return deleteDataset(safeArgs, context);
             default:
                 throw new InvalidArgumentException("未知工具: " + name);
         }
@@ -495,6 +515,195 @@ public class McpToolExecutor {
         }
         domainService.updateDomain(domainUpdateReq, mcpUser(context));
         return domainItem(domainService.getDomain(domainId));
+    }
+
+    private Object listDatasets(Map<String, Object> args) {
+        String keyword = stringValue(args.get("keyword"));
+        String needle =
+                StringUtils.isBlank(keyword) ? null : keyword.trim().toLowerCase(Locale.ROOT);
+        List<DataSetResp> datasets =
+                new ArrayList<>(dataSetService.getDataSetList(new MetaFilter()));
+        datasets.sort(Comparator
+                .comparingLong(dataset -> dataset.getId() == null ? 0L : dataset.getId()));
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (DataSetResp dataset : datasets) {
+            if (needle != null && !datasetMatches(dataset, needle)) {
+                continue;
+            }
+            result.add(datasetItem(dataset));
+        }
+        return result;
+    }
+
+    private Object createDataset(Map<String, Object> args, McpTokenContext context) {
+        String name = requireText(args.get("name"), "name");
+        Long domainId = requireNonNull(longValue(args.get("domainId")), "缺少参数 domainId");
+        requireDomainExists(domainId, "主题域");
+        if (args.get("dataSetModelConfigs") == null) {
+            throw new InvalidArgumentException("缺少参数 dataSetModelConfigs");
+        }
+        List<DataSetModelConfig> configs =
+                parseDataSetModelConfigs(args.get("dataSetModelConfigs"));
+        DataSetReq dataSetReq = new DataSetReq();
+        dataSetReq.setName(name);
+        String bizName = stringValue(args.get("bizName"));
+        dataSetReq.setBizName(StringUtils.isBlank(bizName) ? name : bizName.trim());
+        dataSetReq.setDescription(stringValue(args.get("description")));
+        dataSetReq.setDomainId(domainId);
+        DataSetDetail dataSetDetail = new DataSetDetail();
+        dataSetDetail.setDataSetModelConfigs(configs);
+        dataSetReq.setDataSetDetail(dataSetDetail);
+        DataSetResp created = dataSetService.save(dataSetReq, mcpUser(context));
+        return datasetEcho(requireDataset(created.getId()));
+    }
+
+    private Object updateDataset(Map<String, Object> args, McpTokenContext context) {
+        Long datasetId = requireNonNull(longValue(args.get("datasetId")), "缺少参数 datasetId");
+        DataSetResp existing = requireDataset(datasetId);
+        // 以已加载的完整配置为基础，仅覆盖传入字段；dataSetDetail/queryConfig 缺省会覆盖旧配置，必须预填
+        DataSetReq dataSetReq = new DataSetReq();
+        dataSetReq.setId(datasetId);
+        dataSetReq.setName(existing.getName());
+        dataSetReq.setBizName(existing.getBizName());
+        dataSetReq.setDescription(existing.getDescription());
+        dataSetReq.setDomainId(existing.getDomainId());
+        dataSetReq.setAlias(existing.getAlias());
+        dataSetReq.setStatus(existing.getStatus());
+        dataSetReq.setAdmins(existing.getAdmins());
+        dataSetReq.setAdminOrgs(existing.getAdminOrgs());
+        dataSetReq.setDataSetDetail(existing.getDataSetDetail() == null ? new DataSetDetail()
+                : existing.getDataSetDetail());
+        dataSetReq.setQueryConfig(
+                existing.getQueryConfig() == null ? new QueryConfig() : existing.getQueryConfig());
+        if (args.get("name") != null) {
+            dataSetReq.setName(requireText(args.get("name"), "name"));
+        }
+        if (args.get("bizName") != null) {
+            dataSetReq.setBizName(requireText(args.get("bizName"), "bizName"));
+        }
+        if (args.get("description") != null) {
+            dataSetReq.setDescription(stringValue(args.get("description")));
+        }
+        if (args.get("dataSetModelConfigs") != null) {
+            dataSetReq.getDataSetDetail().setDataSetModelConfigs(
+                    parseDataSetModelConfigs(args.get("dataSetModelConfigs")));
+        }
+        dataSetService.update(dataSetReq, mcpUser(context));
+        return datasetEcho(requireDataset(datasetId));
+    }
+
+    private Object deleteDataset(Map<String, Object> args, McpTokenContext context) {
+        Long datasetId = requireNonNull(longValue(args.get("datasetId")), "缺少参数 datasetId");
+        requireDataset(datasetId);
+        dataSetService.delete(datasetId, mcpUser(context));
+        return true;
+    }
+
+    /** dataSetModelConfigs 权威形状：[{id: 模型 id, includesAll, dimensions?, metrics?}]。 */
+    private List<DataSetModelConfig> parseDataSetModelConfigs(Object value) {
+        if (!(value instanceof List<?> list) || list.isEmpty()) {
+            throw new InvalidArgumentException("dataSetModelConfigs 必须为非空 JSON 数组");
+        }
+        List<DataSetModelConfig> configs = new ArrayList<>();
+        Set<Long> seenModelIds = new HashSet<>();
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> map)) {
+                throw new InvalidArgumentException("dataSetModelConfigs 元素必须为 JSON 对象: " + item);
+            }
+            Map<String, Object> entry = new LinkedHashMap<>();
+            map.forEach((key, entryValue) -> entry.put(String.valueOf(key), entryValue));
+            Long modelId = requireNonNull(longValue(entry.get("id")),
+                    "dataSetModelConfigs 元素缺少 id（模型 ID）");
+            if (!seenModelIds.add(modelId)) {
+                throw new InvalidArgumentException("dataSetModelConfigs 中模型重复: " + modelId);
+            }
+            if (modelService.getModel(modelId) == null) {
+                throw new InvalidArgumentException("模型不存在: " + modelId);
+            }
+            DataSetModelConfig config = new DataSetModelConfig();
+            config.setId(modelId);
+            config.setIncludesAll(Boolean.TRUE.equals(includesAllValue(entry.get("includesAll"))));
+            config.setDimensions(entry.get("dimensions") == null ? new ArrayList<Long>()
+                    : new ArrayList<>(longList(entry.get("dimensions"))));
+            config.setMetrics(entry.get("metrics") == null ? new ArrayList<Long>()
+                    : new ArrayList<>(longList(entry.get("metrics"))));
+            configs.add(config);
+        }
+        return configs;
+    }
+
+    private Boolean includesAllValue(Object value) {
+        if (value == null) {
+            return Boolean.FALSE;
+        }
+        if (value instanceof Boolean bool) {
+            return bool;
+        }
+        String text = String.valueOf(value).trim();
+        if (text.equalsIgnoreCase("true")) {
+            return Boolean.TRUE;
+        }
+        if (text.equalsIgnoreCase("false")) {
+            return Boolean.FALSE;
+        }
+        throw new InvalidArgumentException("includesAll 仅支持 true/false: " + value);
+    }
+
+    /** 列表项按 issue 口径暴露 id、名称、英文名、描述、所属主题域、覆盖的模型、状态。 */
+    private Map<String, Object> datasetItem(DataSetResp dataset) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("id", dataset.getId());
+        item.put("name", dataset.getName());
+        item.put("bizName", dataset.getBizName());
+        item.put("description", dataset.getDescription());
+        item.put("domainId", dataset.getDomainId());
+        List<Long> modelIds = new ArrayList<>(dataset.getAllModels());
+        modelIds.sort(Comparator.comparingLong(modelId -> modelId == null ? 0L : modelId));
+        item.put("modelIds", modelIds);
+        item.put("status", dataset.getStatus());
+        return item;
+    }
+
+    /** 写操作回显：列表项 + 模型覆盖配置，对齐 domain 工具的对象回显风格。 */
+    private Map<String, Object> datasetEcho(DataSetResp dataset) {
+        Map<String, Object> item = datasetItem(dataset);
+        List<Map<String, Object>> configs = new ArrayList<>();
+        if (dataset.getDataSetDetail() != null
+                && dataset.getDataSetDetail().getDataSetModelConfigs() != null) {
+            for (DataSetModelConfig config : dataset.getDataSetDetail().getDataSetModelConfigs()) {
+                Map<String, Object> entry = new LinkedHashMap<>();
+                entry.put("id", config.getId());
+                entry.put("includesAll", config.getIncludesAll());
+                entry.put("dimensions",
+                        config.getDimensions() == null ? List.of() : config.getDimensions());
+                entry.put("metrics", config.getMetrics() == null ? List.of() : config.getMetrics());
+                configs.add(entry);
+            }
+        }
+        item.put("dataSetModelConfigs", configs);
+        return item;
+    }
+
+    private DataSetResp requireDataset(Long datasetId) {
+        // getDataSet 对不存在的 id 会因空 DO 转换抛出不可读异常；用列表接口按 id 精确查且天然排除软删除
+        MetaFilter metaFilter = new MetaFilter();
+        metaFilter.setIds(List.of(datasetId));
+        List<DataSetResp> datasets = dataSetService.getDataSetList(metaFilter);
+        if (datasets.isEmpty()) {
+            throw new InvalidArgumentException("数据集不存在: " + datasetId);
+        }
+        return datasets.get(0);
+    }
+
+    private boolean datasetMatches(DataSetResp dataset, String lowerKeyword) {
+        for (String field : List.of(StringUtils.defaultString(dataset.getName()),
+                StringUtils.defaultString(dataset.getBizName()),
+                StringUtils.defaultString(dataset.getDescription()))) {
+            if (field.toLowerCase(Locale.ROOT).contains(lowerKeyword)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private DomainResp requireDomainExists(Long domainId, String label) {
