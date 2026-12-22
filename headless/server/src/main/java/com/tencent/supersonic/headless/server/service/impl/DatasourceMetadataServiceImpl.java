@@ -20,6 +20,7 @@ import com.tencent.supersonic.headless.api.pojo.Measure;
 import com.tencent.supersonic.headless.api.pojo.MetaFilter;
 import com.tencent.supersonic.headless.api.pojo.ModelDetail;
 import com.tencent.supersonic.headless.api.pojo.ModelSchema;
+import com.tencent.supersonic.headless.api.pojo.enums.MetricDefineType;
 import com.tencent.supersonic.headless.api.pojo.request.DimensionReq;
 import com.tencent.supersonic.headless.api.pojo.request.MetaBatchReq;
 import com.tencent.supersonic.headless.api.pojo.request.MetricReq;
@@ -35,6 +36,7 @@ import com.tencent.supersonic.headless.api.pojo.response.DimensionResp;
 import com.tencent.supersonic.headless.api.pojo.response.DomainResp;
 import com.tencent.supersonic.headless.api.pojo.response.MetricResp;
 import com.tencent.supersonic.headless.api.pojo.response.ModelResp;
+import com.tencent.supersonic.headless.server.mcp.McpModelSchemaClassifier;
 import com.tencent.supersonic.headless.server.pojo.ModelFilter;
 import com.tencent.supersonic.headless.server.service.DatabaseService;
 import com.tencent.supersonic.headless.server.service.DatasourceMetadataService;
@@ -44,6 +46,7 @@ import com.tencent.supersonic.headless.server.service.MetricService;
 import com.tencent.supersonic.headless.server.service.ModelRelaService;
 import com.tencent.supersonic.headless.server.service.ModelService;
 import com.tencent.supersonic.headless.server.service.SchemaService;
+import com.tencent.supersonic.headless.server.utils.ModelConverter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
@@ -66,16 +69,20 @@ import java.util.stream.Collectors;
 public class DatasourceMetadataServiceImpl implements DatasourceMetadataService {
 
     /**
-     * create_model payload 顶层白名单：不在其中的字段一律报参数错误，绝不静默忽略。
-     * 模型定义分支支持 ModelReq/SchemaItem 已知字段；表/SQL 自动构建分支额外支持
-     * ModelBuildReq 的字段（table/tables/sql/catalog/db/dbSchemas/modelBuild 等）。
+     * create_model payload 顶层白名单：不在其中的字段一律报参数错误，绝不静默忽略。 模型定义分支支持 ModelReq/SchemaItem 已知字段；表/SQL
+     * 自动构建分支额外支持 ModelBuildReq 的字段（table/tables/sql/catalog/db/dbSchemas/modelBuild 等）， 以及 #11
+     * 引入的建模增强字段（columnNames/columnAggs/models）。
      */
     private static final List<String> CREATE_MODEL_ALLOWED_FIELDS = List.of("name", "bizName",
             "description", "domainId", "databaseId", "filterSql", "alias", "status",
             "sensitiveLevel", "isOpen", "drillDownDimensions", "sourceType", "ext", "admins",
             "adminOrgs", "viewers", "viewOrgs", "modelDetail", "modelBuild", "table", "tables",
             "sql", "catalog", "db", "dbSchemas", "buildByLLM", "chatModelId", "chatModelConfig",
-            "modelSchema");
+            "modelSchema", "columnNames", "columnAggs", "models");
+
+    private static final String RECORD_COUNT_METRIC_NAME = "记录数";
+
+    private static final String RECORD_COUNT_METRIC_BIZ_NAME = "record_count";
 
     private final DatabaseService databaseService;
     private final ModelService modelService;
@@ -217,11 +224,13 @@ public class DatasourceMetadataServiceImpl implements DatasourceMetadataService 
         }
         ModelReq modelReq = toModelReq(json);
         ModelResp modelResp = modelService.createModel(modelReq, user);
+        // #11：内置行数指标（失败只记日志，不影响模型本身）
+        createRecordCountMetric(modelResp, user);
         int createdMetricCount = 0;
         try {
             createdMetricCount = createMetricsFromModelDetail(modelResp, json, user);
         } catch (Exception e) {
-            // 指标落库失败时回滚刚建的模型，避免留下“没有指标的半成品”脏数据
+            // 指标落库失败时回滚刚建的模型（级联删除内置记录数指标），避免留下半成品脏数据
             try {
                 modelService.deleteModel(modelResp.getId(), user);
             } catch (Exception cleanupError) {
@@ -271,10 +280,8 @@ public class DatasourceMetadataServiceImpl implements DatasourceMetadataService 
             }
         }
         if (!unknown.isEmpty()) {
-            throw new InvalidArgumentException(
-                    String.format("创建模型 payload 包含未知字段: %s；支持的顶层字段为: %s",
-                            String.join(", ", unknown),
-                            String.join(", ", CREATE_MODEL_ALLOWED_FIELDS)));
+            throw new InvalidArgumentException(String.format("创建模型 payload 包含未知字段: %s；支持的顶层字段为: %s",
+                    String.join(", ", unknown), String.join(", ", CREATE_MODEL_ALLOWED_FIELDS)));
         }
     }
 
@@ -459,9 +466,8 @@ public class DatasourceMetadataServiceImpl implements DatasourceMetadataService 
     }
 
     /**
-     * 指标创建的统一内部路径：create_metric 工具与 create_model 的 modelDetail.metrics 都走这里。
-     * 契约上未显式传 domainId 时继承所属模型的 domainId（s2_metric 本身不落 domain 列，
-     * 读取侧从所属模型推导 domain，此处显式继承保证语义一致，也兼容未来落库）。
+     * 指标创建的统一内部路径：create_metric 工具与 create_model 的 modelDetail.metrics 都走这里。 契约上未显式传 domainId
+     * 时继承所属模型的 domainId（s2_metric 本身不落 domain 列， 读取侧从所属模型推导 domain，此处显式继承保证语义一致，也兼容未来落库）。
      */
     private MetricResp createMetricInternal(Long modelId, Long modelDomainId, JSONObject json,
             User user) throws Exception {
@@ -631,8 +637,8 @@ public class DatasourceMetadataServiceImpl implements DatasourceMetadataService 
         json.put("modelId", modelId);
         // 未显式传 domainId 时继承所属模型的 domainId
         if (json.getLong("domainId") == null || json.getLongValue("domainId") == 0L) {
-            json.put("domainId", model.getDomainId() != null ? model.getDomainId()
-                    : resolveDomainId(user));
+            json.put("domainId",
+                    model.getDomainId() != null ? model.getDomainId() : resolveDomainId(user));
         }
         normalizeDimension(json);
         if (json.get("description") == null) {
@@ -821,8 +827,17 @@ public class DatasourceMetadataServiceImpl implements DatasourceMetadataService 
     public Map<String, ModelSchema> previewModels(Long databaseId, Map<String, Object> payload,
             User user) throws SQLException {
         requireUsePermission(databaseId, user);
-        ModelBuildReq buildReq = buildModelBuildReq(databaseId, toJson(payload));
-        return modelService.buildModelSchema(buildReq);
+        JSONObject json = toJson(payload);
+        McpModelSchemaClassifier.McpModelBuildOptions options =
+                McpModelSchemaClassifier.McpModelBuildOptions.fromJson(json);
+        ModelBuildReq buildReq = buildModelBuildReq(databaseId, json);
+        Map<String, ModelSchema> schemaMap = modelService.buildModelSchema(buildReq);
+        Map<String, ModelSchema> classified = new LinkedHashMap<>();
+        for (Map.Entry<String, ModelSchema> entry : schemaMap.entrySet()) {
+            classified.put(entry.getKey(), McpModelSchemaClassifier.classify(entry.getValue(),
+                    entry.getKey(), options, !buildReq.isBuildByLLM()));
+        }
+        return classified;
     }
 
     @Override
@@ -837,15 +852,66 @@ public class DatasourceMetadataServiceImpl implements DatasourceMetadataService 
 
     private List<ModelResp> createModelsFromBuildInternal(Long databaseId, JSONObject json,
             User user, boolean refresh) throws Exception {
+        McpModelSchemaClassifier.McpModelBuildOptions options =
+                McpModelSchemaClassifier.McpModelBuildOptions.fromJson(json);
+        json.remove("columnNames");
+        json.remove("columnAggs");
+        json.remove("models");
         ModelBuildReq buildReq = buildModelBuildReq(databaseId, json);
         if (buildReq.getDomainId() == null || buildReq.getDomainId() == 0L) {
             buildReq.setDomainId(resolveDomainId(user));
         }
-        List<ModelResp> created = modelService.createModel(buildReq, user);
+        List<ModelResp> created = new ArrayList<>();
+        List<String> failureReasons = new ArrayList<>();
+        Map<String, ModelSchema> schemaMap = modelService.buildModelSchema(buildReq);
+        boolean classifyByRules = !buildReq.isBuildByLLM();
+        for (Map.Entry<String, ModelSchema> entry : schemaMap.entrySet()) {
+            try {
+                ModelSchema schema = McpModelSchemaClassifier.classify(entry.getValue(),
+                        entry.getKey(), options, classifyByRules);
+                ModelReq modelReq = ModelConverter.convert(schema, buildReq, entry.getKey());
+                ModelResp modelResp = modelService.createModel(modelReq, user);
+                created.add(modelResp);
+                createRecordCountMetric(modelResp, user);
+            } catch (Exception e) {
+                log.error("Failed to create model for table {}", entry.getKey(), e);
+                failureReasons.add(String.format("表 %s: %s", entry.getKey(),
+                        e.getMessage() == null ? e.toString() : e.getMessage()));
+            }
+        }
+        if (created.isEmpty() && !failureReasons.isEmpty()) {
+            throw new InvalidArgumentException(
+                    "未能根据表或SQL生成模型: " + String.join("; ", failureReasons));
+        }
         if (refresh) {
             refreshMetadata();
         }
         return created;
+    }
+
+    /**
+     * Creates the built-in record-count metric (expr count(1)) for models created through the
+     * MCP/openAPI layer. FIELD-typed definitions require an aggregate in the expression, so this
+     * passes the existing metric validation without weakening create_metric's own checks. Goes
+     * through the same internal metric path as create_metric (含 domainId 继承)。Failures are logged
+     * but never fail the model creation itself.
+     */
+    private void createRecordCountMetric(ModelResp model, User user) {
+        if (model == null || model.getId() == null) {
+            return;
+        }
+        try {
+            JSONObject json = new JSONObject();
+            json.put("name", RECORD_COUNT_METRIC_NAME);
+            json.put("bizName", RECORD_COUNT_METRIC_BIZ_NAME);
+            json.put("description", "模型内置行数指标（count(1)），创建模型时自动生成");
+            json.put("metricDefineType", MetricDefineType.FIELD.name());
+            json.put("expr", "count(1)");
+            createMetricInternal(model.getId(), model.getDomainId(), json, user);
+        } catch (Exception e) {
+            log.warn("Failed to create built-in record count metric for model {}", model.getId(),
+                    e);
+        }
     }
 
     private ModelBuildReq buildModelBuildReq(Long databaseId, JSONObject json) {

@@ -16,6 +16,7 @@ import com.tencent.supersonic.headless.api.pojo.response.DatasourceModelMetadata
 import com.tencent.supersonic.headless.api.pojo.response.DatasourceRelationMetadata;
 import com.tencent.supersonic.headless.api.pojo.response.DatasourceTableSchemaResp;
 import com.tencent.supersonic.headless.api.pojo.response.DomainResp;
+import com.tencent.supersonic.headless.api.pojo.response.ModelResp;
 import com.tencent.supersonic.headless.server.pojo.McpTokenContext;
 import com.tencent.supersonic.headless.server.service.DatasourceMetadataService;
 import com.tencent.supersonic.headless.server.service.DatasourceTableSchemaService;
@@ -147,36 +148,38 @@ public class McpToolExecutor {
 
     private Object previewModelBuild(Map<String, Object> args, McpTokenContext context) {
         Long databaseId = requireDatabaseInScope(args, context);
+        Map<String, Object> payload = mapValue(args, "payload");
         try {
-            Object result = datasourceMetadataService.previewModels(databaseId,
-                    mapValue(args, "payload"), mcpUser(context));
-            return dedupePreviewColumns(result);
+            Map<String, ModelSchema> schemas =
+                    datasourceMetadataService.previewModels(databaseId, payload, mcpUser(context));
+            // 先按 #15 契约去重每列语义定义，再按 #16 形状契约回显 payload 并附上逐表结果，
+            // 整体返回值可直接作为 create_model 的 payload
+            dedupePreviewColumns(schemas);
+            Map<String, Object> result = new LinkedHashMap<>(payload);
+            result.put("models", schemas);
+            return result;
         } catch (Exception e) {
             throw asRuntime(e);
         }
     }
 
     /** preview 返回的 semanticColumns 每列只保留一条语义定义，去重后仍保持原顺序。 */
-    private Object dedupePreviewColumns(Object result) {
-        if (!(result instanceof Map<?, ?> schemaMap)) {
-            return result;
-        }
-        for (Object value : schemaMap.values()) {
-            if (value instanceof ModelSchema modelSchema
-                    && modelSchema.getSemanticColumns() != null) {
-                Map<String, SemanticColumn> unique = new LinkedHashMap<>();
-                for (SemanticColumn column : modelSchema.getSemanticColumns()) {
-                    String key = firstNonBlank(column.getColumnName(), column.getName(),
-                            column.getExpr());
-                    if (key == null) {
-                        continue;
-                    }
-                    unique.putIfAbsent(key.toLowerCase(Locale.ROOT), column);
-                }
-                modelSchema.setSemanticColumns(new ArrayList<>(unique.values()));
+    private void dedupePreviewColumns(Map<String, ModelSchema> schemaMap) {
+        for (ModelSchema modelSchema : schemaMap.values()) {
+            if (modelSchema.getSemanticColumns() == null) {
+                continue;
             }
+            Map<String, SemanticColumn> unique = new LinkedHashMap<>();
+            for (SemanticColumn column : modelSchema.getSemanticColumns()) {
+                String key =
+                        firstNonBlank(column.getColumnName(), column.getName(), column.getExpr());
+                if (key == null) {
+                    continue;
+                }
+                unique.putIfAbsent(key.toLowerCase(Locale.ROOT), column);
+            }
+            modelSchema.setSemanticColumns(new ArrayList<>(unique.values()));
         }
-        return result;
     }
 
     private String firstNonBlank(String... values) {
@@ -190,12 +193,45 @@ public class McpToolExecutor {
 
     private Object createModel(Map<String, Object> args, McpTokenContext context) {
         Long databaseId = requireDatabaseInScope(args, context);
+        Map<String, Object> payload = mapValue(args, "payload");
+        List<String> tables = stringList(payload.get("tables"));
+        if (tables.size() > 1) {
+            return createModelsBatch(databaseId, payload, tables, context);
+        }
         try {
-            return datasourceMetadataService.createModel(databaseId, mapValue(args, "payload"),
-                    mcpUser(context));
+            return datasourceMetadataService.createModel(databaseId, payload, mcpUser(context));
         } catch (Exception e) {
             throw asRuntime(e);
         }
+    }
+
+    /**
+     * 批量建模：逐表独立调用，单表失败不影响其余表，返回 [{table, modelId, name} | {table, error}]。 批量模式下忽略
+     * name/bizName/description，模型名默认取表名。
+     */
+    private List<Map<String, Object>> createModelsBatch(Long databaseId,
+            Map<String, Object> payload, List<String> tables, McpTokenContext context) {
+        List<Map<String, Object>> results = new ArrayList<>();
+        for (String table : tables) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("table", table);
+            try {
+                Map<String, Object> perTablePayload = new LinkedHashMap<>(payload);
+                perTablePayload.remove("tables");
+                perTablePayload.remove("name");
+                perTablePayload.remove("bizName");
+                perTablePayload.remove("description");
+                perTablePayload.put("table", table);
+                ModelResp model = datasourceMetadataService.createModel(databaseId, perTablePayload,
+                        mcpUser(context));
+                item.put("modelId", model.getId());
+                item.put("name", model.getName());
+            } catch (Exception e) {
+                item.put("error", e.getMessage() == null ? e.toString() : e.getMessage());
+            }
+            results.add(item);
+        }
+        return results;
     }
 
     private Object updateModel(Map<String, Object> args, McpTokenContext context) {
@@ -501,8 +537,7 @@ public class McpToolExecutor {
 
     private Map<String, Object> filterMetadata(Map<String, Object> metadata, String entity,
             String name, String keyword, Long modelId) {
-        String normalizedEntity =
-                entity == null ? "" : entity.trim().toUpperCase(Locale.ROOT);
+        String normalizedEntity = entity == null ? "" : entity.trim().toUpperCase(Locale.ROOT);
         if (StringUtils.isNotBlank(normalizedEntity)
                 && !METADATA_ENTITIES.contains(normalizedEntity)) {
             throw new InvalidArgumentException("entity 仅支持: MODEL, METRIC, DIMENSION, MODEL_RELA");
@@ -594,15 +629,15 @@ public class McpToolExecutor {
             return true;
         }
         String needle = name.trim();
-        List<String> fields = Arrays.asList(stringValue(obj.get("name")),
-                stringValue(obj.get("bizName")), stringValue(obj.get("fromModelName")),
-                stringValue(obj.get("toModelName")));
+        List<String> fields =
+                Arrays.asList(stringValue(obj.get("name")), stringValue(obj.get("bizName")),
+                        stringValue(obj.get("fromModelName")), stringValue(obj.get("toModelName")));
         for (String field : fields) {
             if (field == null) {
                 continue;
             }
-            if (field.equalsIgnoreCase(needle) || field.toLowerCase(Locale.ROOT)
-                    .contains(needle.toLowerCase(Locale.ROOT))) {
+            if (field.equalsIgnoreCase(needle)
+                    || field.toLowerCase(Locale.ROOT).contains(needle.toLowerCase(Locale.ROOT))) {
                 return true;
             }
         }
@@ -749,6 +784,20 @@ public class McpToolExecutor {
                     result.add(parsed);
                 }
             }
+        }
+        return result;
+    }
+
+    private List<String> stringList(Object value) {
+        List<String> result = new ArrayList<>();
+        if (value instanceof List<?> list) {
+            for (Object item : list) {
+                if (item != null && StringUtils.isNotBlank(String.valueOf(item))) {
+                    result.add(String.valueOf(item).trim());
+                }
+            }
+        } else if (value instanceof String text && StringUtils.isNotBlank(text)) {
+            result.add(text.trim());
         }
         return result;
     }
