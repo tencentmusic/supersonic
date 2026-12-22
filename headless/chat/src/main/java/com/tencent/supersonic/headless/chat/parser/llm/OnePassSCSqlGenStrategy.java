@@ -5,6 +5,7 @@ import com.tencent.supersonic.common.pojo.ChatApp;
 import com.tencent.supersonic.common.pojo.ChatModelConfig;
 import com.tencent.supersonic.common.pojo.Text2SQLExemplar;
 import com.tencent.supersonic.common.pojo.enums.AppModule;
+import com.tencent.supersonic.common.pojo.exception.InvalidArgumentException;
 import com.tencent.supersonic.common.util.ChatAppManager;
 import com.tencent.supersonic.headless.chat.parser.ParserConfig;
 import com.tencent.supersonic.headless.chat.query.llm.s2sql.LLMReq;
@@ -26,6 +27,7 @@ import org.springframework.stereotype.Service;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static com.tencent.supersonic.headless.chat.parser.ParserConfig.PARSER_FORMAT_JSON_TYPE;
@@ -74,6 +76,22 @@ public class OnePassSCSqlGenStrategy extends SqlGenStrategy {
         SemanticSql generateSemanticSql(String text);
     }
 
+    /**
+     * Resolve the chatApp config used by semantic SQL generation. It throws an explicit business
+     * exception when the agent has not bound a chat model, instead of failing with a bare NPE
+     * (issue #27).
+     */
+    public static ChatApp getRequiredChatApp(LLMReq llmReq) {
+        Map<String, ChatApp> chatAppConfig =
+                Objects.isNull(llmReq) ? null : llmReq.getChatAppConfig();
+        ChatApp chatApp = Objects.isNull(chatAppConfig) ? null : chatAppConfig.get(APP_KEY);
+        if (Objects.isNull(chatApp) || Objects.isNull(chatApp.getChatModelConfig())) {
+            throw new InvalidArgumentException(
+                    "语义SQL解析应用未绑定大模型（缺少 S2SQL_PARSER 应用配置或模型配置），" + "请在智能体管理中为应用绑定大模型后重试");
+        }
+        return chatApp;
+    }
+
     @Override
     public LLMResp generate(LLMReq llmReq) {
         LLMResp llmResp = new LLMResp();
@@ -83,7 +101,7 @@ public class OnePassSCSqlGenStrategy extends SqlGenStrategy {
         List<List<Text2SQLExemplar>> exemplarsList = promptHelper.getFewShotExemplars(llmReq);
 
         // 2.generate sql generation prompt for each self-consistency inference
-        ChatApp chatApp = llmReq.getChatAppConfig().get(APP_KEY);
+        ChatApp chatApp = getRequiredChatApp(llmReq);
         ChatModelConfig chatModelConfig = chatApp.getChatModelConfig();
         if (!StringUtils.isBlank(parserConfig.getParameterValue(PARSER_FORMAT_JSON_TYPE))) {
             chatModelConfig.setJsonFormat(true);

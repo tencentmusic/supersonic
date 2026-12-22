@@ -131,6 +131,7 @@ const MessageContainer: React.FC<Props> = ({
 function areEqual(prevProps: Props, nextProps: Props) {
   if (
     prevProps.id === nextProps.id &&
+    prevProps.chatId === nextProps.chatId &&
     isEqual(prevProps.messageList, nextProps.messageList) &&
     prevProps.historyVisible === nextProps.historyVisible &&
     prevProps.currentAgent === nextProps.currentAgent &&

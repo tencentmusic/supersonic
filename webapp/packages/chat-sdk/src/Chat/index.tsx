@@ -112,12 +112,15 @@ const Chat: ForwardRefRenderFunction<any, Props> = (
   const updateCurrentAgent = (agent?: AgentType) => {
     setCurrentAgent(agent);
     onCurrentAgentChange?.(agent);
-    localStorage.setItem('AGENT_ID', `${agent?.id}`);
+    // agent 为空时不写 undefined 到本地存储与地址栏，避免产生 ?agentId=undefined 的脏链接
+    if (agent?.id !== undefined) {
+      localStorage.setItem('AGENT_ID', `${agent.id}`);
+      if (!isCopilot) {
+        window.history.replaceState({}, '', `${window.location.pathname}?agentId=${agent.id}`);
+      }
+    }
     if (agent) {
       updateAgentConfigMode(agent);
-    }
-    if (!isCopilot) {
-      window.history.replaceState({}, '', `${window.location.pathname}?agentId=${agent?.id}`);
     }
   };
 

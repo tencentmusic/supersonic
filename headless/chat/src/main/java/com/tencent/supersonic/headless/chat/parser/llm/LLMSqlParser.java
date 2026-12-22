@@ -71,8 +71,8 @@ public class LLMSqlParser implements SemanticParser {
             } catch (Exception e) {
                 log.error("currentRetryRound:{}, runText2SQL failed", currentRetry, e);
             }
-            ChatModelConfig chatModelConfig = llmReq.getChatAppConfig()
-                    .get(OnePassSCSqlGenStrategy.APP_KEY).getChatModelConfig();
+            ChatModelConfig chatModelConfig =
+                    OnePassSCSqlGenStrategy.getRequiredChatApp(llmReq).getChatModelConfig();
             Double temperature = chatModelConfig.getTemperature();
             if (temperature == 0) {
                 // 报错时增加随机性，减少无效重试
