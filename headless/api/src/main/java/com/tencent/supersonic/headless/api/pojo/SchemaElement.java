@@ -64,8 +64,16 @@ public class SchemaElement implements Serializable {
     }
 
     public boolean isPartitionTime() {
+        return DimensionType.isPartitionTime(getDimensionType());
+    }
+
+    public boolean isTimeDimension() {
+        return DimensionType.isTimeDimension(getDimensionType());
+    }
+
+    private DimensionType getDimensionType() {
         if (MapUtils.isEmpty(extInfo)) {
-            return false;
+            return null;
         }
         Object o = extInfo.get(DimensionConstants.DIMENSION_TYPE);
         DimensionType dimensionTYpe = null;
@@ -73,9 +81,13 @@ public class SchemaElement implements Serializable {
             dimensionTYpe = (DimensionType) o;
         }
         if (o instanceof String) {
-            dimensionTYpe = DimensionType.valueOf((String) o);
+            try {
+                dimensionTYpe = DimensionType.valueOf((String) o);
+            } catch (IllegalArgumentException e) {
+                return null;
+            }
         }
-        return DimensionType.isPartitionTime(dimensionTYpe);
+        return dimensionTYpe;
     }
 
     public boolean isPrimaryKey() {

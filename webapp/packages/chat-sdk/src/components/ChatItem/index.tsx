@@ -109,6 +109,11 @@ const ChatItem: React.FC<Props> = ({
     {}
   );
   const [isParserError, setIsParseError] = useState<boolean>(false);
+  // 最新会话 id：会话切换瞬间挂起中的发送以最新会话为准，不再落进旧会话 (issue #27)
+  const conversationIdRef = useRef<number | undefined>(conversationId);
+  useEffect(() => {
+    conversationIdRef.current = conversationId;
+  }, [conversationId]);
   const resetState = () => {
     setParseLoading(false);
     setParseTimeCost(undefined);
@@ -169,6 +174,11 @@ const ChatItem: React.FC<Props> = ({
     isSwitchParseInfo?: boolean,
     isRefresh = false
   ) => {
+    // 会话已切换则中止挂起中的执行，避免查询落进旧会话后用户看不到结果
+    const targetChatId = conversationIdRef.current;
+    if (targetChatId !== conversationId) {
+      return;
+    }
     setExecuteMode(true);
     if (isSwitchParseInfo) {
       setEntitySwitchLoading(true);
@@ -176,7 +186,13 @@ const ChatItem: React.FC<Props> = ({
       setExecuteLoading(true);
     }
     try {
-      const res: any = await chatExecute(msg, conversationId!, parseInfoValue, agentId, true);
+      const res: any = await chatExecute(msg, targetChatId!, parseInfoValue, agentId, true);
+      // 执行期间会话已切换：丢弃结果，不再更新消息
+      if (conversationIdRef.current !== targetChatId) {
+        setExecuteLoading(false);
+        setEntitySwitchLoading(false);
+        return;
+      }
       const valid = updateData(res);
       onMsgDataLoaded?.(
         {
@@ -228,14 +244,21 @@ const ChatItem: React.FC<Props> = ({
   };
 
   const sendMsg = async () => {
+    // 以最新会话 id 为准，避免会话切换瞬间消息发进旧会话 (issue #27)
+    const targetChatId = conversationIdRef.current;
     setParseLoading(true);
     const parseData: any = await chatParse({
       queryText: msg,
-      chatId: conversationId,
+      chatId: targetChatId,
       modelId,
       agentId,
       filters: filter,
     });
+    // 解析期间会话已切换：中止本次发送，避免结果落错会话
+    if (conversationIdRef.current !== targetChatId) {
+      setParseLoading(false);
+      return;
+    }
     setParseLoading(false);
     const { code, data } = parseData || {};
     const { state, selectedParses, candidateParses, queryId, parseTimeCost, errorMsg } = data || {};
@@ -408,10 +431,12 @@ const ChatItem: React.FC<Props> = ({
     setParseInfo(parseInfoValue);
     setPreParseMode(false);
     const { id: parseId, queryId } = parseInfoValue;
+    // 与 sendMsg 一致：重发解析时以最新会话 id 为准 (issue #27)
+    const targetChatId = conversationIdRef.current;
     setParseLoading(true);
     const { code, data }: any = await chatParse({
       queryText: msg,
-      chatId: conversationId,
+      chatId: targetChatId,
       modelId,
       agentId,
       filters: filter,
@@ -419,6 +444,11 @@ const ChatItem: React.FC<Props> = ({
       queryId,
       parseInfo: parseInfoValue,
     });
+    // 会话已切换：中止，不再渲染结果
+    if (conversationIdRef.current !== targetChatId) {
+      setParseLoading(false);
+      return;
+    }
     setParseLoading(false);
     if (code === 200) {
       setParseTimeCost(data.parseTimeCost);
@@ -478,7 +508,8 @@ const ChatItem: React.FC<Props> = ({
           </div>
           <div className={contentClass}>
             <>
-              {currentAgent?.enableFeedback === 1 && !questionId && showExpandParseTip && (
+              {/* 多候选时必须给用户可见反馈：无论 agent 是否开启反馈能力都渲染候选卡片 (issue #27) */}
+              {!questionId && showExpandParseTip && (
                 <div style={{ marginBottom: 10 }}>
                   <ExpandParseTip
                     isSimpleMode={isSimpleMode}

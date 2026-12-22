@@ -23,6 +23,7 @@ public class GrammarCorrector extends BaseSemanticCorrector {
         correctors.add(new GroupByCorrector());
         correctors.add(new AggCorrector());
         correctors.add(new HavingCorrector());
+        correctors.add(new TimeGranularityCorrector());
     }
 
     @Override
