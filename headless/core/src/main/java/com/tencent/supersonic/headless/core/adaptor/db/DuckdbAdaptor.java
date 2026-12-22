@@ -32,6 +32,7 @@ public class DuckdbAdaptor extends DefaultDbAdaptor {
             FieldType fieldType = classifyColumnType(dataType);
             dbColumns.add(new DBColumn(columnName, dataType, remarks, fieldType));
         }
+        applyKeyMetadata(connectInfo, null, schemaName, tableName, dbColumns);
         return dbColumns;
     }
 

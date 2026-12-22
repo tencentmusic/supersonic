@@ -142,7 +142,8 @@ public class LLMEnhancedModelBuildTest extends BaseApplication {
         Map<String, Object> ruleSchema = schemaOf(ruleResp, "s2_user_department");
         Assertions.assertNotEquals("大模型生成的部门模型", ruleSchema.get("name"),
                 "rule path should not use llm output");
-        Assertions.assertEquals("categorical", columnOf(ruleSchema, "user_name").get("filedType"));
+        // s2_user_department 有组合主键 (user_name, department)，规则路径应从键元数据识别为 primary_key
+        Assertions.assertEquals("primary_key", columnOf(ruleSchema, "user_name").get("filedType"));
     }
 
     private Integer createChatModel() {

@@ -16,6 +16,12 @@ import java.util.List;
 @Slf4j
 public class H2Adaptor extends BaseDbAdaptor {
 
+    /** schema 列表按客户端惯例排除系统 schema（INFORMATION_SCHEMA） */
+    @Override
+    public List<String> getDBs(ConnectInfo connectionInfo, String catalog) throws SQLException {
+        return SystemDbFilter.filterH2(super.getDBs(connectionInfo, catalog));
+    }
+
     @Override
     public String getDateFormat(String dateType, String dateFormat, String column) {
         if (dateFormat.equalsIgnoreCase(Constants.DAY_FORMAT_INT)) {
@@ -58,6 +64,7 @@ public class H2Adaptor extends BaseDbAdaptor {
             FieldType fieldType = classifyColumnType(dataType);
             dbColumns.add(new DBColumn(columnName, dataType, remarks, fieldType));
         }
+        applyKeyMetadata(connectInfo, schemaName, null, tableName, dbColumns);
         return dbColumns;
     }
 

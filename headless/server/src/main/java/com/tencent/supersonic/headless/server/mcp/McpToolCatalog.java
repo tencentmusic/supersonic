@@ -48,28 +48,50 @@ public final class McpToolCatalog {
         List<ToolDef> tools = new ArrayList<>();
         tools.add(new ToolDef("list_datasources", "列出当前 token 可访问的数据源（数据库连接）",
                 schema(Map.of(), List.of())));
-        tools.add(
-                new ToolDef("get_datasource_metadata",
-                        "查看数据源下的语义元数据：模型（含字段/指标/维度）、指标、维度或模型关系；可按名称/关键词过滤", schema(
-                                mapOf("databaseId", DB_PROP, "entity",
-                                        Map.of("type", "string", "enum",
-                                                List.of("MODEL", "METRIC", "DIMENSION",
-                                                        "MODEL_RELA"),
-                                                "description", "可选，元数据类型"),
-                                        "name",
-                                        Map.of("type", "string", "description",
-                                                "可选，按名称或 bizName 过滤"),
-                                        "keyword",
-                                        Map.of("type", "string", "description", "可选，模糊过滤关键词"),
-                                        "modelId", Map.of("type", "integer", "description",
-                                                "可选，仅查看某个模型下的指标/维度")),
-                                List.of("databaseId"))));
-        tools.add(new ToolDef("preview_model_build",
-                "根据表或 SQL 预览自动生成的模型（不改数据库），支持 name/bizName/sql/table/tables/db",
+        tools.add(new ToolDef("get_datasource_metadata", "查看数据源下的语义元数据：模型（含字段/指标/维度）、指标、维度或模型关系。"
+                + "过滤参数真实生效：keyword 对 name/bizName/description 做大小写不敏感的子串匹配；"
+                + "name 按名称或英文名精确或子串匹配；entity（MODEL/METRIC/DIMENSION/MODEL_RELA）"
+                + "、modelId、keyword、name 可单独或组合使用；未传 entity 时按模型级过滤并保留命中模型间的关系；" + "无匹配时返回空集合",
+                schema(mapOf("databaseId", DB_PROP, "entity",
+                        Map.of("type", "string", "enum",
+                                List.of("MODEL", "METRIC", "DIMENSION", "MODEL_RELA"),
+                                "description", "可选，元数据类型"),
+                        "name", Map.of("type", "string", "description", "可选，按名称或 bizName 过滤"),
+                        "keyword",
+                        Map.of("type", "string", "description",
+                                "可选，对 name/bizName/description 做大小写不敏感子串匹配"),
+                        "modelId",
+                        Map.of("type", "integer", "description", "可选，仅查看某个模型（或其下指标/维度）")),
+                        List.of("databaseId"))));
+        tools.add(new ToolDef("preview_model_build", "按表或 SQL 预览自动建模结果（只读、不落库）。payload 权威形状："
+                + "{db?, table | tables(数组) | sql, name?, bizName?, "
+                + "columnNames?: {列名: 显示名}, columnAggs?: {列名: 聚合}, " + "models?: {表名: 调整后的模型结构}}。"
+                + "返回 {…payload 原字段, models: {表名: {name, bizName, description, "
+                + "semanticColumns: [{columnName, name(显示名), dataType, comment, "
+                + "filedType, agg, expr}]}}}（每列只保留一条语义定义，重复列已去重），"
+                + "整体可直接作为 create_model 的 payload。" + "自动分类规则（与 create_model 完全一致）："
+                + "列名为 id 或以 _id 结尾 → categorical 维度(agg NONE)；"
+                + "DATE/DATETIME/TIMESTAMP/TIME 列 → 按命名优先级 "
+                + "created_at > ts > create_time > updated_at > 列序选一个主时间列置 partition_time，"
+                + "其余时间列归为 categorical；BLOB/CLOB/TEXT 等长文本大字段不建模；"
+                + "其余数值列 → measure，默认 agg=SUM（可用 columnAggs 或 models 覆盖为 AVG 等）",
                 schema(mapOf("databaseId", DB_PROP, "payload", PAYLOAD_PROP),
                         List.of("databaseId", "payload"))));
-        tools.add(new ToolDef("create_model",
-                "创建模型：payload 可提供 name/bizName/description/domainId/sql/table/tables 或完整 modelDetail",
+        tools.add(new ToolDef("create_model", "创建语义模型。payload 权威形状三选一："
+                + "① 自动建模 {db?, table | tables(数组) | sql, name?, bizName?, "
+                + "domainId?, columnNames?: {列名: 显示名}, columnAggs?: {列名: 聚合}, "
+                + "models?: {表名: 调整后的模型结构}}，分类规则同 preview_model_build "
+                + "（id/_id 列 → 维度；主时间列 partition_time；长文本不建模；数值列默认 SUM）；"
+                + "② 完整定义 {name, bizName, modelDetail: {queryType, tableQuery | sqlQuery, "
+                + "dimensions[], metrics[], identifiers[]}}，dimensions 元素：{ name, bizName, expr, "
+                + "fieldName?, type(categorical|time)?, dateFormat?, dataType?, description?, "
+                + "isCreateDimension? }，metrics 元素支持直建并与 dimensions 一样落库："
+                + "{ name, bizName, expr, agg, description? }；"
+                + "③ 预览回传：把 preview_model_build 的返回整体作为 payload " + "（可先改 models 里的列名/类型/agg）。"
+                + "创建成功后模型自动内置「记录数」指标（bizName=record_count, expr=count(1)）。"
+                + "返回：单表或 SQL → 模型对象；tables 为多表时逐表返回 "
+                + "[{table, modelId, name} | {table, error}]，单表失败不影响其余，"
+                + "此时 name/bizName/description 被忽略（模型名默认表名）。" + "出现未知顶层字段会返回参数错误而不是静默忽略",
                 schema(mapOf("databaseId", DB_PROP, "payload", PAYLOAD_PROP),
                         List.of("databaseId", "payload"))));
         tools.add(new ToolDef("update_model",
@@ -84,7 +106,13 @@ public final class McpToolCatalog {
                         Map.of("type", "array", "items", Map.of("type", "integer")), "status",
                         STATUS_PROP), List.of("databaseId", "modelIds", "status"))));
         tools.add(new ToolDef("create_metric",
-                "在指定模型下创建指标：payload 支持 name/bizName/description/expr/defaultAgg/agg、metricDefineType 及定义参数、alias/aliases",
+                "在指定模型下创建指标。payload 权威形状：{name, bizName, description?, "
+                        + "metricDefineType: MEASURE|FIELD|METRIC, expr, defaultAgg?, alias/aliases?}。"
+                        + "MEASURE：expr 为度量表达式，不可含聚合函数（如 expr=pv, defaultAgg=SUM）；"
+                        + "FIELD：expr 必须含聚合函数，可直接写 count(1) 表达行数口径；"
+                        + "METRIC：基于已有指标表达式。未传 domainId 时自动继承所属模型的 domainId，"
+                        + "创建后 get_datasource_metadata(modelId) 立即可见。"
+                        + "模型创建时已自动内置「记录数」（bizName=record_count），重复创建同名指标会报错",
                 schema(mapOf("databaseId", DB_PROP, "modelId", MODEL_ID_PROP, "payload",
                         PAYLOAD_PROP), List.of("databaseId", "modelId", "payload"))));
         tools.add(new ToolDef("update_metric",

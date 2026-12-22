@@ -19,7 +19,8 @@ type Props = {
   onCancel: () => void;
 };
 
-// 默认选库规则：用户名同名库（忽略大小写）> 第一个非系统库 > 列表第一个 > 空
+// 默认选库规则：用户名同名库（忽略大小写）> 列表第一个 > 空
+// 系统库已由服务端统一过滤，前端拿到的是干净列表
 export const pickDefaultDb = (names: string[], username?: string): string => {
   if (!names || !names.length) {
     return '';
@@ -31,8 +32,7 @@ export const pickDefaultDb = (names: string[], username?: string): string => {
       return matched;
     }
   }
-  const usable = names.filter((name) => name && name.trim().toUpperCase() !== 'INFORMATION_SCHEMA');
-  return usable.length ? usable[0] : names[0];
+  return names.find((name) => name && name.trim()) || '';
 };
 
 const SyncTableSchemaModal: React.FC<Props> = ({
