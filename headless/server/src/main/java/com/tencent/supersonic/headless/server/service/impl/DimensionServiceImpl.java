@@ -151,14 +151,36 @@ public class DimensionServiceImpl extends ServiceImpl<DimensionDOMapper, Dimensi
         DimensionDO dimensionDO = dimensionRepository.getDimensionById(dimensionReq.getId());
         dimensionReq.updatedBy(user.getName());
         String oldName = dimensionDO.getName();
+        String oldBizName = dimensionDO.getBizName();
+        String oldExpr = dimensionDO.getExpr();
+        // 行状态快照：内嵌 modelDetail 更新失败时回滚维度行，保证两处表示一致（issue #32 子项②）
+        DimensionDO snapshot =
+                JSON.parseObject(JSON.toJSONString(dimensionDO), DimensionDO.class);
         DimensionConverter.convert(dimensionDO, dimensionReq);
         dimensionRepository.updateDimension(dimensionDO);
-        // should update modelDetail as well
-        modelService.updateModelByDimAndMetric(dimensionReq.getModelId(),
-                Lists.newArrayList(dimensionReq), null, user);
+        try {
+            // should update modelDetail as well：按旧身份定位内嵌条目原位同步（含 bizName），
+            // 不再按新 bizName 单键匹配导致改名后追加重复条目/两处表示不一致
+            modelService.syncDimensionToModelDetail(dimensionReq.getModelId(), dimensionReq,
+                    oldBizName, oldName, oldExpr, user);
+        } catch (Exception e) {
+            rollbackDimensionRow(snapshot);
+            throw new InvalidArgumentException(String.format(
+                    "维度行已更新但模型内嵌配置(modelDetail)更新失败，已回滚维度行，请重试或联系管理员: %s",
+                    e.getMessage() == null ? e.toString() : e.getMessage()));
+        }
 
         if (!oldName.equals(dimensionDO.getName())) {
             sendEvent(getDataItem(dimensionDO), EventType.UPDATE, user.getName());
+        }
+    }
+
+    private void rollbackDimensionRow(DimensionDO snapshot) {
+        try {
+            dimensionRepository.updateDimension(snapshot);
+        } catch (Exception rollbackError) {
+            log.error("Failed to rollback dimension row after modelDetail update failure, id={}",
+                    snapshot == null ? null : snapshot.getId(), rollbackError);
         }
     }
 

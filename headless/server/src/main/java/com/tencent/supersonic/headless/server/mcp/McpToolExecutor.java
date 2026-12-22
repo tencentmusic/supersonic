@@ -15,6 +15,7 @@ import com.tencent.supersonic.headless.api.pojo.SemanticColumn;
 import com.tencent.supersonic.headless.api.pojo.request.DataSetReq;
 import com.tencent.supersonic.headless.api.pojo.request.DomainReq;
 import com.tencent.supersonic.headless.api.pojo.request.DomainUpdateReq;
+import com.tencent.supersonic.headless.api.pojo.request.DatasourceTableSchemaSyncReq;
 import com.tencent.supersonic.headless.api.pojo.response.DataSetResp;
 import com.tencent.supersonic.headless.api.pojo.response.DatabaseResp;
 import com.tencent.supersonic.headless.api.pojo.response.DatasourceMetadataResp;
@@ -25,6 +26,7 @@ import com.tencent.supersonic.headless.api.pojo.response.DomainResp;
 import com.tencent.supersonic.headless.api.pojo.response.ModelResp;
 import com.tencent.supersonic.headless.server.pojo.McpTokenContext;
 import com.tencent.supersonic.headless.server.service.DataSetService;
+import com.tencent.supersonic.headless.server.service.DatabaseService;
 import com.tencent.supersonic.headless.server.service.DatasourceMetadataService;
 import com.tencent.supersonic.headless.server.service.DatasourceTableSchemaService;
 import com.tencent.supersonic.headless.server.service.DomainService;
@@ -32,6 +34,7 @@ import com.tencent.supersonic.headless.server.service.ModelService;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
+import org.springframework.util.CollectionUtils;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -44,6 +47,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /** Executes MCP tool calls within the scope of the calling token. */
 @Slf4j
@@ -53,21 +57,28 @@ public class McpToolExecutor {
     private static final Set<String> METADATA_ENTITIES =
             Set.of("MODEL", "METRIC", "DIMENSION", "MODEL_RELA");
 
+    /** issue #32：create_model 对未同步表报错时追加 sync_table_schemas 指引。 */
+    private static final String TABLE_SYNC_HINT =
+            "若表结构尚未同步，请先调用 sync_table_schemas 同步该表（tables 缺省同步全量）";
+
     private final DatasourceMetadataService datasourceMetadataService;
     private final DatasourceTableSchemaService tableSchemaService;
     private final DomainService domainService;
     private final DataSetService dataSetService;
     private final ModelService modelService;
+    private final DatabaseService databaseService;
     private final ObjectMapper objectMapper;
 
     public McpToolExecutor(DatasourceMetadataService datasourceMetadataService,
             DatasourceTableSchemaService tableSchemaService, DomainService domainService,
-            DataSetService dataSetService, ModelService modelService, ObjectMapper objectMapper) {
+            DataSetService dataSetService, ModelService modelService,
+            DatabaseService databaseService, ObjectMapper objectMapper) {
         this.datasourceMetadataService = datasourceMetadataService;
         this.tableSchemaService = tableSchemaService;
         this.domainService = domainService;
         this.dataSetService = dataSetService;
         this.modelService = modelService;
+        this.databaseService = databaseService;
         this.objectMapper = objectMapper;
     }
 
@@ -117,6 +128,8 @@ public class McpToolExecutor {
                 return listTableSchemas(safeArgs, context);
             case "get_table_schema":
                 return getTableSchema(safeArgs, context);
+            case "sync_table_schemas":
+                return syncTableSchemas(safeArgs, context);
             case "list_domains":
                 return listDomains(safeArgs);
             case "create_domain":
@@ -221,7 +234,7 @@ public class McpToolExecutor {
         try {
             return datasourceMetadataService.createModel(databaseId, payload, mcpUser(context));
         } catch (Exception e) {
-            throw asRuntime(e);
+            throw asRuntime(withTableSyncHint(payload, e));
         }
     }
 
@@ -235,23 +248,34 @@ public class McpToolExecutor {
         for (String table : tables) {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("table", table);
+            Map<String, Object> perTablePayload = new LinkedHashMap<>(payload);
+            perTablePayload.remove("tables");
+            perTablePayload.remove("name");
+            perTablePayload.remove("bizName");
+            perTablePayload.remove("description");
+            perTablePayload.put("table", table);
             try {
-                Map<String, Object> perTablePayload = new LinkedHashMap<>(payload);
-                perTablePayload.remove("tables");
-                perTablePayload.remove("name");
-                perTablePayload.remove("bizName");
-                perTablePayload.remove("description");
-                perTablePayload.put("table", table);
-                ModelResp model = datasourceMetadataService.createModel(databaseId, perTablePayload,
-                        mcpUser(context));
+                ModelResp model = datasourceMetadataService.createModel(databaseId,
+                        perTablePayload, mcpUser(context));
                 item.put("modelId", model.getId());
                 item.put("name", model.getName());
             } catch (Exception e) {
-                item.put("error", e.getMessage() == null ? e.toString() : e.getMessage());
+                RuntimeException runtime = asRuntime(withTableSyncHint(perTablePayload, e));
+                item.put("error", runtime.getMessage() == null ? e.toString()
+                        : runtime.getMessage());
             }
             results.add(item);
         }
         return results;
+    }
+
+    /** 表建模失败时追加 sync_table_schemas 指引（issue #32 子项①），SQL 及其余异常原样返回。 */
+    private Exception withTableSyncHint(Map<String, Object> payload, Exception e) {
+        if (payload == null || (!payload.containsKey("table") && !payload.containsKey("tables"))) {
+            return e;
+        }
+        String message = e.getMessage() == null ? e.toString() : e.getMessage();
+        return new InvalidArgumentException(message + "。" + TABLE_SYNC_HINT);
     }
 
     private Object updateModel(Map<String, Object> args, McpTokenContext context) {
@@ -433,10 +457,118 @@ public class McpToolExecutor {
         DatasourceTableSchemaResp schema =
                 tableSchemaService.findScoped(context.getDatabaseIds(), databaseId, db, table);
         if (schema == null) {
-            throw new InvalidArgumentException(
-                    String.format("表结构尚未同步，请先在数据源管理界面同步该表结构: %s.%s", db, table));
+            throw new InvalidArgumentException(String.format(
+                    "表结构尚未同步，请先调用 sync_table_schemas 同步该表结构（tables 传 [\"%s\"]）: %s.%s",
+                    table, db, table));
         }
         return schema;
+    }
+
+    /**
+     * sync_table_schemas（issue #32 子项①）：复用 admin 网页端同步用的同一服务
+     * DatasourceTableSchemaService.sync。tables 缺省同步全库全表；指定 tables 时不传 db
+     * 则自动在各库中定位；逐表同步互不影响，返回逐表结果清单。
+     */
+    private Object syncTableSchemas(Map<String, Object> args, McpTokenContext context) {
+        Long databaseId = requireDatabaseInScope(args, context);
+        // 前置统一校验编辑权限，避免权限问题被逐表吞成 failed 结果
+        datasourceMetadataService.checkEditPermission(databaseId, mcpUser(context));
+        String catalog = stringValue(args.get("catalog"));
+        catalog = catalog == null ? "" : catalog.trim();
+        String dbArg = stringValue(args.get("db"));
+        List<String> requestedTables = stringList(args.get("tables"));
+
+        // 解析目标库列表：显式指定 db 时只同步该库；否则枚举数据源全部业务库（已过滤系统库）
+        List<String> dbs;
+        if (StringUtils.isNotBlank(dbArg)) {
+            dbs = List.of(dbArg.trim());
+        } else {
+            try {
+                dbs = databaseService.getDbNames(databaseId, catalog);
+            } catch (Exception e) {
+                throw new InvalidArgumentException(String.format("枚举数据源库列表失败: %s",
+                        e.getMessage() == null ? e.toString() : e.getMessage()));
+            }
+            if (CollectionUtils.isEmpty(dbs)) {
+                throw new InvalidArgumentException("数据源下未发现任何库，无法同步表结构");
+            }
+            dbs = dbs.stream().map(String::trim).collect(Collectors.toList());
+        }
+
+        List<Map<String, Object>> results = new ArrayList<>();
+        Set<String> attemptedTables = new HashSet<>();
+        for (String db : dbs) {
+            List<String> tables = resolveTablesForSync(databaseId, catalog, db, requestedTables);
+            if (CollectionUtils.isEmpty(tables)) {
+                continue;
+            }
+            for (String table : tables) {
+                attemptedTables.add(table);
+                results.add(syncSingleTable(databaseId, catalog, db, table, context));
+            }
+        }
+        // 指定了 tables 但在所有库都未找到时，给出可读的失败结果而不是静默漏掉
+        for (String table : requestedTables) {
+            if (!attemptedTables.contains(table)) {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("db", StringUtils.isBlank(dbArg) ? StringUtils.join(dbs, ",") : dbArg.trim());
+                item.put("table", table);
+                item.put("status", "failed");
+                item.put("error", "在数据源的所有库中都未找到该表");
+                results.add(item);
+            }
+        }
+        if (results.isEmpty()) {
+            throw new InvalidArgumentException("数据源下未发现任何可同步的表");
+        }
+        return results;
+    }
+
+    /** 解析某个库下待同步的表：指定了 tables 时取交集（未指定 db 时自动定位到含该表的库）。 */
+    private List<String> resolveTablesForSync(Long databaseId, String catalog, String db,
+            List<String> requestedTables) {
+        List<String> dbTables;
+        try {
+            dbTables = databaseService.getTables(databaseId, catalog, db);
+        } catch (Exception e) {
+            log.warn("Failed to list tables of database {} db {}", databaseId, db, e);
+            return requestedTables.isEmpty() ? List.of() : requestedTables;
+        }
+        if (CollectionUtils.isEmpty(dbTables)) {
+            return List.of();
+        }
+        if (requestedTables.isEmpty()) {
+            return dbTables;
+        }
+        Set<String> dbTableSet = dbTables.stream().map(String::trim).collect(Collectors.toSet());
+        return requestedTables.stream().filter(dbTableSet::contains).collect(Collectors.toList());
+    }
+
+    /** 逐表同步：复用 DatasourceTableSchemaService.sync，单表失败不影响其余表。 */
+    private Map<String, Object> syncSingleTable(Long databaseId, String catalog, String db,
+            String table, McpTokenContext context) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("db", db);
+        item.put("table", table);
+        DatasourceTableSchemaSyncReq req = new DatasourceTableSchemaSyncReq();
+        req.setDatabaseId(databaseId);
+        req.setCatalog(catalog);
+        req.setDb(db);
+        req.setTables(List.of(table));
+        try {
+            List<DatasourceTableSchemaResp> synced = tableSchemaService.sync(req,
+                    mcpUser(context));
+            item.put("status", "synced");
+            if (!CollectionUtils.isEmpty(synced)) {
+                item.put("id", synced.get(0).getId());
+                item.put("columnCount", synced.get(0).getColumnCount());
+                item.put("syncedAt", synced.get(0).getSyncedAt());
+            }
+        } catch (Exception e) {
+            item.put("status", "failed");
+            item.put("error", e.getMessage() == null ? e.toString() : e.getMessage());
+        }
+        return item;
     }
 
     private Object listDomains(Map<String, Object> args) {
