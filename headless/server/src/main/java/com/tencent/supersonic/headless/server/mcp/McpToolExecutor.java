@@ -6,6 +6,8 @@ import com.tencent.supersonic.common.pojo.User;
 import com.tencent.supersonic.common.pojo.enums.StatusEnum;
 import com.tencent.supersonic.common.pojo.exception.InvalidArgumentException;
 import com.tencent.supersonic.common.pojo.exception.InvalidPermissionException;
+import com.tencent.supersonic.headless.api.pojo.ModelSchema;
+import com.tencent.supersonic.headless.api.pojo.SemanticColumn;
 import com.tencent.supersonic.headless.api.pojo.request.DomainReq;
 import com.tencent.supersonic.headless.api.pojo.request.DomainUpdateReq;
 import com.tencent.supersonic.headless.api.pojo.response.DatabaseResp;
@@ -23,8 +25,10 @@ import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -36,6 +40,9 @@ import java.util.Set;
 @Slf4j
 @Component
 public class McpToolExecutor {
+
+    private static final Set<String> METADATA_ENTITIES =
+            Set.of("MODEL", "METRIC", "DIMENSION", "MODEL_RELA");
 
     private final DatasourceMetadataService datasourceMetadataService;
     private final DatasourceTableSchemaService tableSchemaService;
@@ -141,11 +148,44 @@ public class McpToolExecutor {
     private Object previewModelBuild(Map<String, Object> args, McpTokenContext context) {
         Long databaseId = requireDatabaseInScope(args, context);
         try {
-            return datasourceMetadataService.previewModels(databaseId, mapValue(args, "payload"),
-                    mcpUser(context));
+            Object result = datasourceMetadataService.previewModels(databaseId,
+                    mapValue(args, "payload"), mcpUser(context));
+            return dedupePreviewColumns(result);
         } catch (Exception e) {
             throw asRuntime(e);
         }
+    }
+
+    /** preview 返回的 semanticColumns 每列只保留一条语义定义，去重后仍保持原顺序。 */
+    private Object dedupePreviewColumns(Object result) {
+        if (!(result instanceof Map<?, ?> schemaMap)) {
+            return result;
+        }
+        for (Object value : schemaMap.values()) {
+            if (value instanceof ModelSchema modelSchema
+                    && modelSchema.getSemanticColumns() != null) {
+                Map<String, SemanticColumn> unique = new LinkedHashMap<>();
+                for (SemanticColumn column : modelSchema.getSemanticColumns()) {
+                    String key = firstNonBlank(column.getColumnName(), column.getName(),
+                            column.getExpr());
+                    if (key == null) {
+                        continue;
+                    }
+                    unique.putIfAbsent(key.toLowerCase(Locale.ROOT), column);
+                }
+                modelSchema.setSemanticColumns(new ArrayList<>(unique.values()));
+            }
+        }
+        return result;
+    }
+
+    private String firstNonBlank(String... values) {
+        for (String value : values) {
+            if (StringUtils.isNotBlank(value)) {
+                return value;
+            }
+        }
+        return null;
     }
 
     private Object createModel(Map<String, Object> args, McpTokenContext context) {
@@ -461,17 +501,19 @@ public class McpToolExecutor {
 
     private Map<String, Object> filterMetadata(Map<String, Object> metadata, String entity,
             String name, String keyword, Long modelId) {
-        String normalizedEntity = entity == null ? "" : entity.trim().toUpperCase();
+        String normalizedEntity =
+                entity == null ? "" : entity.trim().toUpperCase(Locale.ROOT);
+        if (StringUtils.isNotBlank(normalizedEntity)
+                && !METADATA_ENTITIES.contains(normalizedEntity)) {
+            throw new InvalidArgumentException("entity 仅支持: MODEL, METRIC, DIMENSION, MODEL_RELA");
+        }
         Object databaseId = metadata.get("databaseId");
         Object databaseName = metadata.get("databaseName");
         List<Map<String, Object>> models = mapList(metadata.get("models"));
         if ("MODEL".equals(normalizedEntity)) {
             List<Map<String, Object>> result = new ArrayList<>();
             for (Map<String, Object> model : models) {
-                if (modelId != null && !modelId.equals(longValue(model.get("id")))) {
-                    continue;
-                }
-                if (matchText(model, name, keyword)) {
+                if (matchesModelFilters(model, name, keyword, modelId)) {
                     result.add(model);
                 }
             }
@@ -492,7 +534,7 @@ public class McpToolExecutor {
                     if (enriched.get("modelBizName") == null) {
                         enriched.put("modelBizName", model.get("bizName"));
                     }
-                    if (matchText(enriched, name, keyword)) {
+                    if (matchesModelFilters(enriched, name, keyword, null)) {
                         result.add(enriched);
                     }
                 }
@@ -502,13 +544,86 @@ public class McpToolExecutor {
         if ("MODEL_RELA".equals(normalizedEntity)) {
             List<Map<String, Object>> result = new ArrayList<>();
             for (Map<String, Object> relation : mapList(metadata.get("relations"))) {
-                if (matchText(relation, name, keyword)) {
+                if (matchesModelFilters(relation, name, keyword, null)) {
                     result.add(relation);
                 }
             }
             return section(databaseId, databaseName, "relations", result);
         }
-        return metadata;
+        // 未指定 entity：有任一过滤参数时按模型级过滤（无匹配返回空集合），否则返回完整元数据
+        if (name == null && keyword == null && modelId == null) {
+            return metadata;
+        }
+        List<Map<String, Object>> keptModels = new ArrayList<>();
+        Set<Long> keptModelIds = new HashSet<>();
+        for (Map<String, Object> model : models) {
+            if (matchesModelFilters(model, name, keyword, modelId)) {
+                keptModels.add(model);
+                Long id = longValue(model.get("id"));
+                if (id != null) {
+                    keptModelIds.add(id);
+                }
+            }
+        }
+        List<Map<String, Object>> keptRelations = new ArrayList<>();
+        for (Map<String, Object> relation : mapList(metadata.get("relations"))) {
+            Long fromModelId = longValue(relation.get("fromModelId"));
+            Long toModelId = longValue(relation.get("toModelId"));
+            if (keptModelIds.contains(fromModelId) && keptModelIds.contains(toModelId)) {
+                keptRelations.add(relation);
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("databaseId", databaseId);
+        result.put("databaseName", databaseName);
+        result.put("models", keptModels);
+        result.put("relations", keptRelations);
+        return result;
+    }
+
+    private boolean matchesModelFilters(Map<String, Object> obj, String name, String keyword,
+            Long modelId) {
+        if (modelId != null && !modelId.equals(longValue(obj.get("id")))) {
+            return false;
+        }
+        return nameMatches(obj, name) && keywordMatches(obj, keyword);
+    }
+
+    private boolean nameMatches(Map<String, Object> obj, String name) {
+        if (StringUtils.isBlank(name)) {
+            return true;
+        }
+        String needle = name.trim();
+        List<String> fields = Arrays.asList(stringValue(obj.get("name")),
+                stringValue(obj.get("bizName")), stringValue(obj.get("fromModelName")),
+                stringValue(obj.get("toModelName")));
+        for (String field : fields) {
+            if (field == null) {
+                continue;
+            }
+            if (field.equalsIgnoreCase(needle) || field.toLowerCase(Locale.ROOT)
+                    .contains(needle.toLowerCase(Locale.ROOT))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** keyword 对 name/bizName/description 做大小写不敏感的子串匹配。 */
+    private boolean keywordMatches(Map<String, Object> obj, String keyword) {
+        if (StringUtils.isBlank(keyword)) {
+            return true;
+        }
+        String needle = keyword.trim().toLowerCase(Locale.ROOT);
+        List<String> fields = Arrays.asList(stringValue(obj.get("name")),
+                stringValue(obj.get("bizName")), stringValue(obj.get("description")),
+                stringValue(obj.get("fromModelName")), stringValue(obj.get("toModelName")));
+        for (String field : fields) {
+            if (field != null && field.toLowerCase(Locale.ROOT).contains(needle)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private Map<String, Object> section(Object databaseId, Object databaseName, String key,
@@ -518,41 +633,6 @@ public class McpToolExecutor {
         result.put("databaseName", databaseName);
         result.put(key, value);
         return result;
-    }
-
-    private boolean matchText(Map<String, Object> obj, String name, String keyword) {
-        List<String> needles = new ArrayList<>();
-        if (StringUtils.isNotBlank(name)) {
-            needles.add(name.trim());
-        }
-        if (StringUtils.isNotBlank(keyword)) {
-            needles.add(keyword.trim());
-        }
-        if (needles.isEmpty()) {
-            return true;
-        }
-        List<String> exactFields = new ArrayList<>();
-        exactFields.add(stringValue(obj.get("name")));
-        exactFields.add(stringValue(obj.get("bizName")));
-        for (String needle : needles) {
-            for (String field : exactFields) {
-                if (field != null && field.equalsIgnoreCase(needle)) {
-                    return true;
-                }
-            }
-        }
-        List<String> fuzzyFields = new ArrayList<>(exactFields);
-        fuzzyFields.add(stringValue(obj.get("fromModelName")));
-        fuzzyFields.add(stringValue(obj.get("toModelName")));
-        for (String needle : needles) {
-            String lower = needle.toLowerCase();
-            for (String field : fuzzyFields) {
-                if (field != null && field.toLowerCase().contains(lower)) {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 
     private DatasourceRelationMetadata findRelation(DatasourceMetadataResp metadata,
