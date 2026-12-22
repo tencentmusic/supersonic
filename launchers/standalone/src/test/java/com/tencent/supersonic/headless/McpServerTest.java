@@ -8,20 +8,27 @@ import com.tencent.supersonic.BaseApplication;
 import com.tencent.supersonic.auth.api.authentication.pojo.UserWithPassword;
 import com.tencent.supersonic.auth.authentication.utils.TokenService;
 import com.tencent.supersonic.chat.server.service.AgentService;
+import com.tencent.supersonic.common.config.EmbeddingConfig;
 import com.tencent.supersonic.common.pojo.User;
+import com.tencent.supersonic.common.service.EmbeddingService;
 import com.tencent.supersonic.demo.S2VisitsDemo;
 import com.tencent.supersonic.headless.api.pojo.request.DatabaseReq;
 import com.tencent.supersonic.headless.api.pojo.response.DatabaseResp;
 import com.tencent.supersonic.headless.api.pojo.response.DatasourceMetadataResp;
 import com.tencent.supersonic.headless.api.pojo.response.MetricResp;
 import com.tencent.supersonic.headless.api.pojo.response.ModelResp;
+import com.tencent.supersonic.headless.api.pojo.response.DimensionResp;
 import com.tencent.supersonic.headless.server.service.DataSetService;
 import com.tencent.supersonic.headless.server.service.DatabaseService;
 import com.tencent.supersonic.headless.server.service.DatasourceMetadataService;
+import com.tencent.supersonic.headless.server.service.DimensionService;
 import com.tencent.supersonic.headless.server.service.DomainService;
 import com.tencent.supersonic.headless.server.service.McpTokenService;
 import com.tencent.supersonic.headless.server.service.MetricService;
+import com.tencent.supersonic.headless.server.service.ModelService;
 import com.tencent.supersonic.util.DataUtils;
+import dev.langchain4j.store.embedding.RetrieveQuery;
+import dev.langchain4j.store.embedding.RetrieveQueryResult;
 import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.client.transport.HttpClientSseClientTransport;
@@ -69,9 +76,10 @@ public class McpServerTest extends BaseApplication {
             "delete_metric", "update_metric_status", "create_dimension", "update_dimension",
             "delete_dimension", "update_dimension_status", "create_model_relation",
             "update_model_relation", "delete_model_relation", "list_table_schemas",
-            "get_table_schema", "list_domains", "create_domain", "update_domain", "list_datasets",
-            "create_dataset", "update_dataset", "delete_dataset", "list_agents", "create_agent",
-            "update_agent", "update_agent_status", "bind_agent_datasets", "delete_agent");
+            "get_table_schema", "sync_table_schemas", "list_domains", "create_domain",
+            "update_domain", "list_datasets", "create_dataset", "update_dataset",
+            "delete_dataset", "list_agents", "create_agent", "update_agent",
+            "update_agent_status", "bind_agent_datasets", "delete_agent");
 
     @LocalServerPort
     private int port;
@@ -96,6 +104,18 @@ public class McpServerTest extends BaseApplication {
 
     @Autowired
     private AgentService agentService;
+
+    @Autowired
+    private ModelService modelService;
+
+    @Autowired
+    private EmbeddingService embeddingService;
+
+    @Autowired
+    private EmbeddingConfig embeddingConfig;
+
+    @Autowired
+    private DimensionService dimensionService;
 
     @Autowired
     private TokenService tokenService;
@@ -2312,5 +2332,289 @@ public class McpServerTest extends BaseApplication {
         assertTrue(dbs.stream().anyMatch(db -> "PUBLIC".equalsIgnoreCase(db)),
                 "业务 schema 应保留: " + dbs);
         assertTrue(dbs.stream().anyMatch(db -> "semantic".equalsIgnoreCase(db)), "业务库应保留: " + dbs);
+    }
+
+    /** issue #32 子项①：sync_table_schemas 正负例（指定表/全量/缺 databaseId/越权 token/不存在表）。 */
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testSyncTableSchemasTool() throws Exception {
+        DatabaseResp database = createTestDatabase();
+        DatabaseResp otherDatabase = createTestDatabase();
+        String token = createToken("sync-tool-token", Collections.singletonList(database.getId()));
+        String otherToken =
+                createToken("sync-tool-other-token", Collections.singletonList(otherDatabase.getId()));
+        String tableName = "mcp_sync_tool_" + System.currentTimeMillis();
+        try (Connection connection = dataSource.getConnection();
+                Statement statement = connection.createStatement()) {
+            statement.execute("drop table if exists " + tableName);
+            statement.execute("create table " + tableName
+                    + " (id int comment '主键', name varchar(64) comment '名称')");
+        }
+        cleanups.add(() -> {
+            try (Connection connection = dataSource.getConnection();
+                    Statement statement = connection.createStatement()) {
+                statement.execute("drop table if exists " + tableName);
+            } catch (Exception ignored) {
+                // best effort cleanup
+            }
+        });
+
+        try (McpSyncClient client = streamableClient(token);
+                McpSyncClient otherClient = streamableClient(otherToken)) {
+            client.initialize();
+            otherClient.initialize();
+
+            // 负例：缺 databaseId
+            CallToolResult missingDatabaseId =
+                    callTool(client, "sync_table_schemas", Map.of("tables", List.of(tableName)));
+            assertTrue(isError(missingDatabaseId));
+            assertTrue(textOf(missingDatabaseId).contains("databaseId"), textOf(missingDatabaseId));
+
+            // 负例：token 未授权该数据源
+            CallToolResult forbidden = callTool(otherClient, "sync_table_schemas",
+                    Map.of("databaseId", database.getId(), "db", "semantic", "tables",
+                            List.of(tableName)));
+            assertTrue(isError(forbidden));
+            assertTrue(textOf(forbidden).contains("未授权"), textOf(forbidden));
+
+            // 正例：指定 db + tables（含一张不存在的表，逐表结果而非整体失败）
+            CallToolResult synced = callTool(client, "sync_table_schemas",
+                    Map.of("databaseId", database.getId(), "db", "semantic", "tables",
+                            List.of(tableName, "s2_pv_uv_statis")));
+            assertFalse(isError(synced), textOf(synced));
+            List<Map<String, Object>> results = parseList(textOf(synced));
+            assertEquals(2, results.size(), String.valueOf(results));
+            Map<String, Object> newTableResult = results.stream()
+                    .filter(item -> tableName.equals(item.get("table"))).findFirst().orElseThrow();
+            assertEquals("synced", newTableResult.get("status"));
+            assertEquals("semantic", newTableResult.get("db"));
+            assertEquals(2, ((Number) newTableResult.get("columnCount")).intValue());
+            Map<String, Object> demoTableResult = results.stream()
+                    .filter(item -> "s2_pv_uv_statis".equals(item.get("table"))).findFirst()
+                    .orElseThrow();
+            assertEquals("synced", demoTableResult.get("status"));
+
+            // 同步后 get_table_schema 立即可读
+            CallToolResult detail = callTool(client, "get_table_schema", Map.of("databaseId",
+                    database.getId(), "db", "semantic", "table", tableName));
+            assertFalse(isError(detail), textOf(detail));
+
+            // 正例：tables 缺省全量，业务库已有表都在结果里；指定不存在的表逐表报 failed
+            CallToolResult syncAll = callTool(client, "sync_table_schemas",
+                    Map.of("databaseId", database.getId()));
+            assertFalse(isError(syncAll), textOf(syncAll));
+            List<Map<String, Object>> allResults = parseList(textOf(syncAll));
+            assertTrue(allResults.stream()
+                    .anyMatch(item -> tableName.equals(item.get("table"))
+                            && "synced".equals(item.get("status"))), String.valueOf(allResults));
+            assertTrue(allResults.stream().anyMatch(
+                    item -> "s2_pv_uv_statis".equals(item.get("table"))
+                            && "synced".equals(item.get("status"))),
+                    "全量同步应包含业务库已有表: " + allResults);
+
+            // 指定一张不存在的表：工具不整体报错，逐表结果里给 failed 与可读 error
+            CallToolResult ghost = callTool(client, "sync_table_schemas",
+                    Map.of("databaseId", database.getId(), "tables",
+                            List.of("ghost_table_missing")));
+            assertFalse(isError(ghost), textOf(ghost));
+            List<Map<String, Object>> ghostResults = parseList(textOf(ghost));
+            assertEquals(1, ghostResults.size(), String.valueOf(ghostResults));
+            assertEquals("ghost_table_missing", ghostResults.get(0).get("table"));
+            assertEquals("failed", ghostResults.get(0).get("status"));
+            assertNotNull(ghostResults.get(0).get("error"));
+
+            // list_table_schemas 能看到同步结果，且按 token 范围隔离
+            CallToolResult listed = callTool(client, "list_table_schemas",
+                    Map.of("databaseId", database.getId(), "keyword", tableName));
+            assertFalse(isError(listed), textOf(listed));
+            List<Map<String, Object>> listedSchemas = parseList(textOf(listed));
+            assertEquals(1, listedSchemas.size(), String.valueOf(listedSchemas));
+            assertEquals(tableName, listedSchemas.get(0).get("tableName"));
+        }
+    }
+
+    /**
+     * issue #32 子项②回归：update_dimension 改名后立即查询，s2_dimension 行与内嵌 modelDetail
+     * 两处表示一致生效；改 bizName 不残留旧内嵌条目。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testUpdateDimensionUpdatesBothRepresentations() throws Exception {
+        DatabaseResp database = createTestDatabase();
+        User admin = DataUtils.getUser();
+        long suffix = System.currentTimeMillis();
+        ModelResp model = createModelForTest(database, "MCP维度一致性模型" + suffix,
+                "mcp_dim_consistency_" + suffix);
+        String token = createToken("dim-update-token", Collections.singletonList(database.getId()));
+        try (McpSyncClient client = streamableClient(token)) {
+            client.initialize();
+
+            Map<String, Object> createPayload = new LinkedHashMap<>();
+            createPayload.put("name", "初始维度名" + suffix);
+            createPayload.put("bizName", "mcp_dim_" + suffix);
+            createPayload.put("expr", "user_name");
+            createPayload.put("type", "categorical");
+            CallToolResult created = callTool(client, "create_dimension",
+                    Map.of("databaseId", database.getId(), "modelId", model.getId(), "payload",
+                            createPayload));
+            assertFalse(isError(created), textOf(created));
+            Long dimensionId = createdId(created);
+
+            // 改名后立即查询：行表示与内嵌表示都生效
+            String newName = "改名后维度" + suffix;
+            CallToolResult renamed = callTool(client, "update_dimension",
+                    Map.of("databaseId", database.getId(), "dimensionId", dimensionId, "changes",
+                            Map.of("name", newName)));
+            assertFalse(isError(renamed), textOf(renamed));
+
+            DimensionResp rowAfterRename = dimensionServiceGet(dimensionId);
+            assertEquals(newName, rowAfterRename.getName(),
+                    "改名后 s2_dimension 行应立即生效");
+            List<Map<String, Object>> dimensionsFromMetadata =
+                    (List<Map<String, Object>>) readMetadata(client, database.getId(),
+                            Map.of("entity", "DIMENSION", "modelId", model.getId()))
+                                    .get("dimensions");
+            assertTrue(dimensionsFromMetadata.stream()
+                    .anyMatch(item -> newName.equals(item.get("name"))
+                            && ("mcp_dim_" + suffix).equals(item.get("bizName"))),
+                    "get_datasource_metadata 应立即读到新维度名: "
+                            + String.valueOf(dimensionsFromMetadata));
+            assertEquals(newName, embeddedDimensionName(model.getId(), "mcp_dim_" + suffix),
+                    "改名后内嵌 modelDetail 应立即生效（两处表示一致）");
+
+            // 改 bizName：内嵌原位更新，不残留旧 bizName 条目
+            String newBizName = "mcp_dim_renamed_" + suffix;
+            CallToolResult bizRenamed = callTool(client, "update_dimension",
+                    Map.of("databaseId", database.getId(), "dimensionId", dimensionId, "changes",
+                            Map.of("bizName", newBizName)));
+            assertFalse(isError(bizRenamed), textOf(bizRenamed));
+            // embeddedDimensionName 按 bizName 定位内嵌条目并返回其 name：能按新 bizName 找到且 name 保持
+            assertEquals(newName, embeddedDimensionName(model.getId(), newBizName),
+                    "改 bizName 后内嵌条目应同步新 bizName");
+            ModelResp modelAfterBizRename = modelService.getModel(model.getId());
+            long entriesForDimension = modelAfterBizRename.getModelDetail().getDimensions()
+                    .stream().filter(dimension -> newName.equals(dimension.getName())
+                            || newBizName.equals(dimension.getBizName())
+                            || ("mcp_dim_" + suffix).equals(dimension.getBizName()))
+                    .count();
+            assertEquals(1, entriesForDimension,
+                    "内嵌 modelDetail 不应残留旧 bizName 重复条目: "
+                            + modelAfterBizRename.getModelDetail().getDimensions());
+
+            // 改名 + 改 bizName + 改 expr 一次完成：仍应原位更新而非追加
+            String thirdName = "三改维度" + suffix;
+            String thirdBizName = "mcp_dim_third_" + suffix;
+            CallToolResult tripleRenamed = callTool(client, "update_dimension",
+                    Map.of("databaseId", database.getId(), "dimensionId", dimensionId, "changes",
+                            Map.of("name", thirdName, "bizName", thirdBizName, "expr",
+                                    "page")));
+            assertFalse(isError(tripleRenamed), textOf(tripleRenamed));
+            ModelResp modelAfterTriple = modelService.getModel(model.getId());
+            List<String> embeddedBizNames = modelAfterTriple.getModelDetail().getDimensions()
+                    .stream().map(dimension -> dimension.getBizName())
+                    .collect(Collectors.toList());
+            assertTrue(embeddedBizNames.contains(thirdBizName),
+                    "三字段同改后内嵌应有新 bizName 条目: " + embeddedBizNames);
+            assertFalse(embeddedBizNames.contains("mcp_dim_" + suffix),
+                    "三字段同改不应残留最初 bizName 条目: " + embeddedBizNames);
+            assertFalse(embeddedBizNames.contains(newBizName),
+                    "三字段同改不应残留上一版 bizName 条目: " + embeddedBizNames);
+            assertEquals(thirdName, embeddedDimensionName(model.getId(), thirdBizName),
+                    "三字段同改后应能按新 bizName 定位到原位更新的内嵌条目");
+            assertEquals(thirdName, dimensionServiceGet(dimensionId).getName());
+        }
+    }
+
+    private DimensionResp dimensionServiceGet(Long dimensionId) {
+        return dimensionService.getDimension(dimensionId);
+    }
+
+    /** 读内嵌 modelDetail 中匹配 bizName 或 name 的维度条目名（断言两处表示一致用）。 */
+    private String embeddedDimensionName(Long modelId, String bizNameOrName) {
+        ModelResp model = modelService.getModel(modelId);
+        return model.getModelDetail().getDimensions().stream()
+                .filter(dimension -> bizNameOrName.equals(dimension.getBizName())
+                        || bizNameOrName.equals(dimension.getName()))
+                .map(dimension -> dimension.getName()).findFirst().orElse(null);
+    }
+
+    /**
+     * issue #32 owner 最痛点全链路：维度改名后无需手工调 reload 端点，新维度名即可被语义检索
+     * （embedding 映射）召回、旧名不再命中。
+     */
+    @Test
+    public void testDimensionRenameRecalledByEmbeddingWithoutManualReload()
+            throws Exception {
+        DatabaseResp database = createTestDatabase();
+        long suffix = System.currentTimeMillis();
+        ModelResp model = createModelForTest(database, "MCP检索召回模型" + suffix,
+                "mcp_recall_model_" + suffix);
+        String token = createToken("dim-recall-token", Collections.singletonList(database.getId()));
+        try (McpSyncClient client = streamableClient(token)) {
+            client.initialize();
+            String initialName = "召回初始名" + suffix;
+            CallToolResult created = callTool(client, "create_dimension",
+                    Map.of("databaseId", database.getId(), "modelId", model.getId(), "payload",
+                            Map.of("name", initialName, "bizName", "mcp_recall_dim_" + suffix,
+                                    "expr", "user_name")));
+            assertFalse(isError(created), textOf(created));
+            Long dimensionId = createdId(created);
+
+            // 初始名可被检索召回（新建维度同样自动进入检索索引）
+            assertTrue(waitUntilRecalled(initialName, dimensionId, 60_000L),
+                    "新建维度名应无需手工 reload 即可被检索召回: " + initialName);
+
+            // 改名：不调 GET /api/semantic/knowledge/embedding/reload，仅靠元数据变更后的自动刷新
+            String renamedTo = "召回改名" + suffix;
+            CallToolResult renamed = callTool(client, "update_dimension",
+                    Map.of("databaseId", database.getId(), "dimensionId", dimensionId, "changes",
+                            Map.of("name", renamedTo)));
+            assertFalse(isError(renamed), textOf(renamed));
+
+            assertTrue(waitUntilRecalled(renamedTo, dimensionId, 90_000L),
+                    "维度改名后应无需手工 reload 即可被检索召回: " + renamedTo);
+            assertTrue(waitUntilNotRecalled(initialName, dimensionId, 60_000L),
+                    "旧维度名不应继续被检索召回: " + initialName);
+        }
+    }
+
+    /** 轮询语义检索索引直到该维度名被召回（等价于 Schema 映射的 embedding 检索口径）。 */
+    private boolean waitUntilRecalled(String name, Long dimensionId, long timeoutMs)
+            throws Exception {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < deadline) {
+            if (recallHits(name, dimensionId)) {
+                return true;
+            }
+            Thread.sleep(1000L);
+        }
+        return recallHits(name, dimensionId);
+    }
+
+    private boolean waitUntilNotRecalled(String name, Long dimensionId, long timeoutMs)
+            throws Exception {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < deadline) {
+            if (!recallHits(name, dimensionId)) {
+                return true;
+            }
+            Thread.sleep(1000L);
+        }
+        return !recallHits(name, dimensionId);
+    }
+
+    private boolean recallHits(String name, Long dimensionId) {
+        try {
+            RetrieveQuery retrieveQuery =
+                    RetrieveQuery.builder().queryTextsList(List.of(name)).build();
+            List<RetrieveQueryResult> results = embeddingService.retrieveQuery(
+                    embeddingConfig.getMetaCollectionName(), retrieveQuery, 20);
+            String expectedQueryId = dimensionId + "_dimension";
+            return results.stream().flatMap(result -> result.getRetrieval().stream())
+                    .anyMatch(retrieval -> expectedQueryId.equals(retrieval.getId())
+                            && name.equals(retrieval.getQuery()));
+        } catch (Exception e) {
+            return false;
+        }
     }
 }

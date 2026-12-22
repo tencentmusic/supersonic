@@ -173,14 +173,29 @@ public final class McpToolCatalog {
                 schema(mapOf("databaseId", DB_PROP, "relationId", RELATION_ID_PROP),
                         List.of("databaseId", "relationId"))));
         tools.add(new ToolDef("list_table_schemas",
-                "列出已同步到本地的数据源表结构摘要，可按数据源与关键词过滤；未同步的表不可见，需先在数据源界面同步",
+                "列出已同步到本地的数据源表结构摘要，可按数据源与关键词过滤；未同步的表不可见，"
+                        + "请先用 sync_table_schemas 同步",
                 schema(mapOf("databaseId",
                         Map.of("type", "integer", "description", "可选，数据源/数据库连接 ID"), "keyword",
                         Map.of("type", "string", "description", "可选，按库名或表名模糊过滤")), List.of())));
-        tools.add(new ToolDef("get_table_schema", "查看某张已同步表的列结构（列名、数据类型、注释等）；未同步的表返回提示先同步", schema(
+        tools.add(new ToolDef("get_table_schema", "查看某张已同步表的列结构（列名、数据类型、注释等）；"
+                + "未同步的表返回提示，请先调用 sync_table_schemas 同步", schema(
                 mapOf("databaseId", DB_PROP, "db", Map.of("type", "string", "description", "库名"),
                         "table", Map.of("type", "string", "description", "表名")),
                 List.of("databaseId", "db", "table"))));
+        tools.add(new ToolDef("sync_table_schemas",
+                "同步数据源的表结构到本地（建模前置步骤：未同步的表无法查看列结构/无法作为已同步表引用）。"
+                        + "参数 {databaseId, db?, catalog?, tables?}：tables 缺省同步该数据源全部库的全部表；"
+                        + "tables 传表名数组时只同步指定表（可配合 db 指定库；不传 db 时自动在各库中定位表）。"
+                        + "返回逐表同步结果 [{db, table, status: synced, columnCount, id}]"
+                        + "，失败的表为 [{db, table, status: failed, error}]，单表失败不影响其余",
+                schema(mapOf("databaseId", DB_PROP, "db",
+                        Map.of("type", "string", "description", "可选，库名；缺省同步全部库"), "catalog",
+                        Map.of("type", "string", "description", "可选，catalog（部分数据源需要）"),
+                        "tables",
+                        Map.of("type", "array", "description", "可选，表名数组；缺省同步全部表",
+                                "items", Map.of("type", "string"))),
+                        List.of("databaseId"))));
         tools.add(new ToolDef("list_domains",
                 "列出主题域（id、名称、英文名、描述、父级、完整路径），可按关键词模糊过滤名称/英文名/描述；主题域是全局语义分组，不受数据源绑定限制", schema(
                         mapOf("keyword",

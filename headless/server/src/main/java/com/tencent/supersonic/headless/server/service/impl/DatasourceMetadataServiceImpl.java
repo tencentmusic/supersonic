@@ -37,6 +37,7 @@ import com.tencent.supersonic.headless.api.pojo.response.DomainResp;
 import com.tencent.supersonic.headless.api.pojo.response.MetricResp;
 import com.tencent.supersonic.headless.api.pojo.response.ModelResp;
 import com.tencent.supersonic.headless.server.mcp.McpModelSchemaClassifier;
+import com.tencent.supersonic.headless.server.mcp.MetadataEmbeddingRefresher;
 import com.tencent.supersonic.headless.server.pojo.ModelFilter;
 import com.tencent.supersonic.headless.server.service.DatabaseService;
 import com.tencent.supersonic.headless.server.service.DatasourceMetadataService;
@@ -93,11 +94,13 @@ public class DatasourceMetadataServiceImpl implements DatasourceMetadataService 
     private final SchemaService schemaService;
     private final DictWordService dictWordService;
     private final UserService userService;
+    private final MetadataEmbeddingRefresher embeddingRefresher;
 
     public DatasourceMetadataServiceImpl(DatabaseService databaseService, ModelService modelService,
             MetricService metricService, DimensionService dimensionService,
             ModelRelaService modelRelaService, DomainService domainService,
-            SchemaService schemaService, DictWordService dictWordService, UserService userService) {
+            SchemaService schemaService, DictWordService dictWordService, UserService userService,
+            MetadataEmbeddingRefresher embeddingRefresher) {
         this.databaseService = databaseService;
         this.modelService = modelService;
         this.metricService = metricService;
@@ -107,6 +110,7 @@ public class DatasourceMetadataServiceImpl implements DatasourceMetadataService 
         this.schemaService = schemaService;
         this.dictWordService = dictWordService;
         this.userService = userService;
+        this.embeddingRefresher = embeddingRefresher;
     }
 
     @Override
@@ -937,6 +941,14 @@ public class DatasourceMetadataServiceImpl implements DatasourceMetadataService 
             dictWordService.loadDictWord();
         } catch (Exception e) {
             log.warn("Failed to reload dictionary after datasource metadata change", e);
+        }
+        // issue #32 子项③：元数据变更后自动刷新语义检索索引（异步、合并抖动，最终一致），
+        // 与 GET /api/semantic/knowledge/embedding/reload 同一刷新逻辑，免去手工 reload
+        try {
+            embeddingRefresher.scheduleReload();
+        } catch (Exception e) {
+            log.warn("Failed to schedule meta embedding reload after datasource metadata change",
+                    e);
         }
     }
 
