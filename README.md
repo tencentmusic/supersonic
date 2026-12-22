@@ -84,6 +84,14 @@ SuperSonic comes with sample semantic models as well as chat conversations that 
 - Run script "assembly/bin/supersonic-daemon.sh start" to start a standalone Java service
 - Visit http://localhost:9080 in the browser to start exploration
 
+### Database schema upgrade for existing deployments
+
+If you upgrade an existing database volume (created by an older version) to the current code, the schema may drift from `launchers/standalone/src/main/resources/db/schema-postgres.sql` (e.g. missing columns or outdated indexes). For PostgreSQL:
+
+- Run the migration script once: `psql -h <host> -U <user> -d <database> -f launchers/standalone/src/main/resources/config.update/sql-update-postgres.sql` (statements are idempotent).
+- Optionally verify alignment first with `scripts/pg-schema-check.sh` (compares `schema-postgres.sql` against `information_schema` and prints difference list with ALTER suggestions).
+- MySQL deployments keep using the existing `config.update/sql-update-mysql.sql`.
+
 ## Build and Development
 
 Please refer to project [Docs](https://supersonicbi.github.io/docs/%E7%B3%BB%E7%BB%9F%E9%83%A8%E7%BD%B2/%E6%BA%90%E7%A0%81%E7%BC%96%E8%AF%91%E9%83%A8%E7%BD%B2/). 

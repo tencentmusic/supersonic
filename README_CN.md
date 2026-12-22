@@ -83,6 +83,14 @@ SuperSonic自带样例的语义模型和问答对话，只需以下三步即可�
 - 运行 "assembly/bin/supersonic-daemon.sh start"启动standalone模式的Java服务
 - 在浏览器访问http://localhost:9080 开启探索
 
+### 存量库数据库升级（PostgreSQL）
+
+用旧版本数据卷升级到当前代码时，库结构可能与 `launchers/standalone/src/main/resources/db/schema-postgres.sql` 漂移（如缺列、索引定义过时）。PostgreSQL 部署请：
+
+- 执行一次迁移脚本：`psql -h <host> -U <user> -d <database> -f launchers/standalone/src/main/resources/config.update/sql-update-postgres.sql`（语句幂等，重复执行安全）；
+- 升级前可选先用 `scripts/pg-schema-check.sh` 校验（以 `schema-postgres.sql` 为权威对比 `information_schema`，输出差异清单与 ALTER 建议）；
+- MySQL 部署继续使用既有 `config.update/sql-update-mysql.sql`。
+
 ## 如何构建和部署
 
 请参考项目[文档](https://supersonicbi.github.io/docs/%E7%B3%BB%E7%BB%9F%E9%83%A8%E7%BD%B2/%E6%BA%90%E7%A0%81%E7%BC%96%E8%AF%91%E9%83%A8%E7%BD%B2/)。
