@@ -1065,22 +1065,22 @@ public class McpServerTest extends BaseApplication {
     @SuppressWarnings("unchecked")
     public void testCreateModelPersistsMetricsFromPayload() throws Exception {
         DatabaseResp database = createTestDatabase();
-        String token = createToken("model-metrics-token",
-                Collections.singletonList(database.getId()));
+        String token =
+                createToken("model-metrics-token", Collections.singletonList(database.getId()));
         try (McpSyncClient client = streamableClient(token)) {
             client.initialize();
             long suffix = System.currentTimeMillis();
             Map<String, Object> modelDetail = new LinkedHashMap<>();
             modelDetail.put("queryType", "sql_query");
             modelDetail.put("sqlQuery", "select user_name, page, 1 as pv from s2_pv_uv_statis");
-            modelDetail.put("dimensions", List.of(
-                    Map.of("name", "用户名", "bizName", "user_name", "expr", "user_name", "type",
-                            "categorical", "isCreateDimension", 1),
-                    Map.of("name", "页面", "bizName", "page", "expr", "page", "type",
-                            "categorical", "isCreateDimension", 1)));
-            modelDetail.put("metrics", List.of(Map.of("name", "访问次数" + suffix, "bizName",
-                    "mcp_pv_total_" + suffix, "expr", "pv", "agg", "SUM", "description",
-                    "built via create_model")));
+            modelDetail.put("dimensions",
+                    List.of(Map.of("name", "用户名", "bizName", "user_name", "expr", "user_name",
+                            "type", "categorical", "isCreateDimension", 1),
+                            Map.of("name", "页面", "bizName", "page", "expr", "page", "type",
+                                    "categorical", "isCreateDimension", 1)));
+            modelDetail.put("metrics",
+                    List.of(Map.of("name", "访问次数" + suffix, "bizName", "mcp_pv_total_" + suffix,
+                            "expr", "pv", "agg", "SUM", "description", "built via create_model")));
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("name", "MCP指标模型" + suffix);
             payload.put("bizName", "mcp_metric_model_" + suffix);
@@ -1100,22 +1100,32 @@ public class McpServerTest extends BaseApplication {
             assertEquals(1, models.size(), String.valueOf(models));
             Map<String, Object> model = models.get(0);
             assertEquals(2, ((Number) model.get("dimensionCount")).intValue());
-            assertEquals(1, ((Number) model.get("metricCount")).intValue());
+            // payload 指标 1 个 + create_model 内置「记录数」指标 1 个 = 2
+            assertEquals(2, ((Number) model.get("metricCount")).intValue());
             List<Map<String, Object>> metrics = (List<Map<String, Object>>) model.get("metrics");
-            assertEquals(1, metrics.size(), String.valueOf(metrics));
-            assertEquals("mcp_pv_total_" + suffix, metrics.get(0).get("bizName"));
+            assertEquals(2, metrics.size(), String.valueOf(metrics));
+            // payload 指标已落库
+            Map<String, Object> payloadMetric =
+                    findByField(metrics, "bizName", "mcp_pv_total_" + suffix);
+            assertNotNull(payloadMetric, String.valueOf(metrics));
+            // 内置记录数指标与 payload metrics 并存
+            Map<String, Object> recordCount = findByField(metrics, "bizName", "record_count");
+            assertNotNull(recordCount, String.valueOf(metrics));
+            assertEquals("记录数", recordCount.get("name"));
+            assertEquals("count(1)", recordCount.get("expr"));
             List<Map<String, Object>> dimensions =
                     (List<Map<String, Object>>) model.get("dimensions");
-            assertTrue(dimensions.stream().anyMatch(item -> "user_name".equals(item.get("bizName"))));
+            assertTrue(
+                    dimensions.stream().anyMatch(item -> "user_name".equals(item.get("bizName"))));
             assertTrue(dimensions.stream().anyMatch(item -> "page".equals(item.get("bizName"))));
 
             // 落库的指标走 create_metric 同一条服务路径：expr 与聚合函数保持传入值
-            MetricResp storedMetric = metricService
-                    .getMetric(((Number) metrics.get(0).get("id")).longValue());
+            MetricResp storedMetric =
+                    metricService.getMetric(((Number) payloadMetric.get("id")).longValue());
             assertNotNull(storedMetric);
             assertEquals("pv", storedMetric.getExpr());
-            assertEquals("SUM", storedMetric.getMetricDefineByMeasureParams().getMeasures()
-                    .get(0).getAgg());
+            assertEquals("SUM",
+                    storedMetric.getMetricDefineByMeasureParams().getMeasures().get(0).getAgg());
         }
     }
 
@@ -1157,8 +1167,8 @@ public class McpServerTest extends BaseApplication {
             assertTrue(textOf(rejectedMisplaced).contains("metrics"), textOf(rejectedMisplaced));
 
             // 两次被拒调用都不应留下半成品模型
-            Map<String, Object> metadata = readMetadata(client, database.getId(),
-                    Map.of("keyword", bizName));
+            Map<String, Object> metadata =
+                    readMetadata(client, database.getId(), Map.of("keyword", bizName));
             List<Map<String, Object>> models = (List<Map<String, Object>>) metadata.get("models");
             assertTrue(models.isEmpty(), String.valueOf(models));
         }
@@ -1171,16 +1181,17 @@ public class McpServerTest extends BaseApplication {
         DatabaseResp database = createTestDatabase();
         User admin = DataUtils.getUser();
         long suffix = System.currentTimeMillis();
-        ModelResp model = datasourceMetadataService.createModel(database.getId(),
-                Map.of("name", "MCP游离指标模型" + suffix, "bizName", "mcp_float_model_" + suffix,
-                        "sql", "select user_name, page, 1 as pv from s2_pv_uv_statis"),
-                admin);
+        ModelResp model =
+                datasourceMetadataService.createModel(database.getId(),
+                        Map.of("name", "MCP游离指标模型" + suffix, "bizName", "mcp_float_model_" + suffix,
+                                "sql", "select user_name, page, 1 as pv from s2_pv_uv_statis"),
+                        admin);
         cleanups.add(() -> datasourceMetadataService.deleteModel(database.getId(), model.getId(),
                 admin));
         assertNotNull(model.getDomainId());
 
-        String token = createToken("float-metric-token",
-                Collections.singletonList(database.getId()));
+        String token =
+                createToken("float-metric-token", Collections.singletonList(database.getId()));
         try (McpSyncClient client = streamableClient(token)) {
             client.initialize();
             CallToolResult createdMetric = callTool(client, "create_metric",
@@ -1191,9 +1202,11 @@ public class McpServerTest extends BaseApplication {
             Long metricId = createdId(createdMetric);
 
             // 继承了所属模型的 domain（s2_metric 不落 domain 列，读取侧从所属模型推导）
-            MetricResp stored = metricService.getMetrics(new com.tencent.supersonic.headless.api.pojo.MetaFilter(
-                    List.of(model.getId()))).stream()
-                    .filter(item -> metricId.equals(item.getId())).findFirst().orElseThrow();
+            MetricResp stored = metricService
+                    .getMetrics(new com.tencent.supersonic.headless.api.pojo.MetaFilter(
+                            List.of(model.getId())))
+                    .stream().filter(item -> metricId.equals(item.getId())).findFirst()
+                    .orElseThrow();
             assertEquals(model.getDomainId(), stored.getDomainId());
 
             // get_datasource_metadata(modelId 维度) 立即可见，读后写一致
@@ -1204,8 +1217,7 @@ public class McpServerTest extends BaseApplication {
             Map<String, Object> created = metrics.stream()
                     .filter(item -> ("mcp_float_metric_" + suffix).equals(item.get("bizName")))
                     .findFirst().orElseThrow();
-            assertEquals(model.getId().longValue(),
-                    ((Number) created.get("modelId")).longValue());
+            assertEquals(model.getId().longValue(), ((Number) created.get("modelId")).longValue());
         }
     }
 
@@ -1217,22 +1229,26 @@ public class McpServerTest extends BaseApplication {
         User admin = DataUtils.getUser();
         long suffix = System.currentTimeMillis();
         String prefix = "mcp_fil_" + suffix;
-        ModelResp modelA = datasourceMetadataService.createModel(database.getId(),
-                Map.of("name", "过滤模型A" + suffix, "bizName", prefix + "_a", "sql",
-                        "select user_name, page, 1 as pv from s2_pv_uv_statis"), admin);
-        ModelResp modelB = datasourceMetadataService.createModel(database.getId(),
-                Map.of("name", "过滤模型B" + suffix, "bizName", prefix + "_b", "description",
-                        "BrandAlpha Dashboard", "modelDetail",
-                        Map.of("queryType", "sql_query", "sqlQuery",
-                                "select user_name, page, 1 as pv from s2_pv_uv_statis")), admin);
+        ModelResp modelA =
+                datasourceMetadataService.createModel(
+                        database.getId(), Map.of("name", "过滤模型A" + suffix, "bizName", prefix + "_a",
+                                "sql", "select user_name, page, 1 as pv from s2_pv_uv_statis"),
+                        admin);
+        ModelResp modelB = datasourceMetadataService.createModel(
+                database.getId(), Map
+                        .of("name", "过滤模型B" + suffix, "bizName", prefix + "_b", "description",
+                                "BrandAlpha Dashboard", "modelDetail",
+                                Map.of("queryType", "sql_query", "sqlQuery",
+                                        "select user_name, page, 1 as pv from s2_pv_uv_statis")),
+                admin);
         cleanups.add(() -> datasourceMetadataService.deleteModel(database.getId(), modelA.getId(),
                 admin));
         cleanups.add(() -> datasourceMetadataService.deleteModel(database.getId(), modelB.getId(),
                 admin));
 
-        MetricResp metric = datasourceMetadataService.createMetric(database.getId(),
-                modelA.getId(), Map.of("name", "过滤指标" + suffix, "bizName", "mcp_fil_metric_" + suffix,
-                        "expr", "pv", "defaultAgg", "SUM", "description", "BrandAlpha Metric"),
+        MetricResp metric = datasourceMetadataService.createMetric(database.getId(), modelA.getId(),
+                Map.of("name", "过滤指标" + suffix, "bizName", "mcp_fil_metric_" + suffix, "expr", "pv",
+                        "defaultAgg", "SUM", "description", "BrandAlpha Metric"),
                 admin);
         cleanups.add(() -> {
             try {
@@ -1242,20 +1258,20 @@ public class McpServerTest extends BaseApplication {
             }
         });
 
-        datasourceMetadataService.createRelation(database.getId(),
-                Map.of("fromModelId", modelA.getId(), "toModelId", modelB.getId(), "joinType",
-                        "left join", "joinConditions",
-                        List.of(Map.of("leftField", "user_name", "rightField", "user_name",
-                                "operator", "EQUALS"))), admin);
+        datasourceMetadataService.createRelation(
+                database.getId(), Map.of("fromModelId", modelA.getId(), "toModelId", modelB.getId(),
+                        "joinType", "left join", "joinConditions", List.of(Map.of("leftField",
+                                "user_name", "rightField", "user_name", "operator", "EQUALS"))),
+                admin);
 
-        String token = createToken("metadata-filter-token",
-                Collections.singletonList(database.getId()));
+        String token =
+                createToken("metadata-filter-token", Collections.singletonList(database.getId()));
         try (McpSyncClient client = streamableClient(token)) {
             client.initialize();
 
             // keyword 按模型 bizName 精确过滤（此前返回的是不相关模型）
-            Map<String, Object> byModelBiz = readMetadata(client, database.getId(),
-                    Map.of("keyword", prefix + "_b"));
+            Map<String, Object> byModelBiz =
+                    readMetadata(client, database.getId(), Map.of("keyword", prefix + "_b"));
             List<Map<String, Object>> models = (List<Map<String, Object>>) byModelBiz.get("models");
             assertEquals(1, models.size(), String.valueOf(models));
             assertEquals(prefix + "_b", models.get(0).get("bizName"));
@@ -1263,15 +1279,14 @@ public class McpServerTest extends BaseApplication {
             assertTrue(((List<?>) byModelBiz.get("relations")).isEmpty());
 
             // keyword 同时命中两个模型时关系保留
-            Map<String, Object> byCommonPrefix = readMetadata(client, database.getId(),
-                    Map.of("keyword", prefix));
-            assertEquals(2,
-                    ((List<Map<String, Object>>) byCommonPrefix.get("models")).size());
+            Map<String, Object> byCommonPrefix =
+                    readMetadata(client, database.getId(), Map.of("keyword", prefix));
+            assertEquals(2, ((List<Map<String, Object>>) byCommonPrefix.get("models")).size());
             assertEquals(1, ((List<?>) byCommonPrefix.get("relations")).size());
 
             // keyword 大小写不敏感子串匹配 description
-            Map<String, Object> byDescription = readMetadata(client, database.getId(),
-                    Map.of("keyword", "brandalpha"));
+            Map<String, Object> byDescription =
+                    readMetadata(client, database.getId(), Map.of("keyword", "brandalpha"));
             models = (List<Map<String, Object>>) byDescription.get("models");
             assertEquals(1, models.size(), String.valueOf(models));
             assertEquals(prefix + "_b", models.get(0).get("bizName"));
@@ -1283,8 +1298,8 @@ public class McpServerTest extends BaseApplication {
             assertTrue(((List<?>) noMatch.get("relations")).isEmpty());
 
             // modelId 未传 entity 时同样生效
-            Map<String, Object> byModelId = readMetadata(client, database.getId(),
-                    Map.of("modelId", modelA.getId()));
+            Map<String, Object> byModelId =
+                    readMetadata(client, database.getId(), Map.of("modelId", modelA.getId()));
             models = (List<Map<String, Object>>) byModelId.get("models");
             assertEquals(1, models.size());
             assertEquals(modelA.getId().longValue(),
@@ -1298,9 +1313,8 @@ public class McpServerTest extends BaseApplication {
             assertEquals(prefix + "_a", models.get(0).get("bizName"));
 
             // entity=METRIC + modelId + keyword 组合
-            Map<String, Object> metricHit = readMetadata(client, database.getId(),
-                    Map.of("entity", "METRIC", "modelId", modelA.getId(), "keyword",
-                            "mcp_fil_metric_" + suffix));
+            Map<String, Object> metricHit = readMetadata(client, database.getId(), Map.of("entity",
+                    "METRIC", "modelId", modelA.getId(), "keyword", "mcp_fil_metric_" + suffix));
             List<Map<String, Object>> metrics =
                     (List<Map<String, Object>>) metricHit.get("metrics");
             assertEquals(1, metrics.size(), String.valueOf(metrics));
@@ -1330,51 +1344,254 @@ public class McpServerTest extends BaseApplication {
     @SuppressWarnings("unchecked")
     public void testPreviewModelBuildReturnsEachColumnOnce() throws Exception {
         DatabaseResp database = createTestDatabase();
-        String token = createToken("preview-unique-token",
-                Collections.singletonList(database.getId()));
+        String token =
+                createToken("preview-unique-token", Collections.singletonList(database.getId()));
         try (McpSyncClient client = streamableClient(token)) {
             client.initialize();
 
             // 构造同一列重复出现的输入（对应实测中数据库元数据/SQL 返回重复列的场景）
-            Map<String, Object> payload = Map.of("dbSchemas", List.of(Map.of("table",
-                    "mcp_dup_preview_table", "dbColumns", List.of(
-                            Map.of("columnName", "user_name", "dataType", "varchar"),
-                            Map.of("columnName", "user_name", "dataType", "varchar"),
-                            Map.of("columnName", "pv", "dataType", "int")))));
+            Map<String, Object> payload = Map.of("dbSchemas",
+                    List.of(Map.of("table", "mcp_dup_preview_table", "dbColumns",
+                            List.of(Map.of("columnName", "user_name", "dataType", "varchar"),
+                                    Map.of("columnName", "user_name", "dataType", "varchar"),
+                                    Map.of("columnName", "pv", "dataType", "int")))));
             CallToolResult preview = callTool(client, "preview_model_build",
                     Map.of("databaseId", database.getId(), "payload", payload));
             assertFalse(isError(preview), textOf(preview));
             Map<String, Object> previewJson = parseObject(textOf(preview));
+            // #16 信封契约：表级结果在 models 键下，其余 payload 字段原样回显
+            Map<String, Object> previewModels = (Map<String, Object>) previewJson.get("models");
+            assertNotNull(previewModels, String.valueOf(previewJson));
             Map<String, Object> schema =
-                    (Map<String, Object>) previewJson.get("mcp_dup_preview_table");
-            assertNotNull(schema, String.valueOf(previewJson));
+                    (Map<String, Object>) previewModels.get("mcp_dup_preview_table");
+            assertNotNull(schema, String.valueOf(previewModels));
             List<Map<String, Object>> semanticColumns =
                     (List<Map<String, Object>>) schema.get("semanticColumns");
             assertEquals(2, semanticColumns.size(), String.valueOf(semanticColumns));
-            List<String> names = semanticColumns.stream()
-                    .map(column -> String.valueOf(column.get("columnName")))
-                    .collect(Collectors.toList());
+            List<String> names =
+                    semanticColumns.stream().map(column -> String.valueOf(column.get("columnName")))
+                            .collect(Collectors.toList());
             assertEquals(List.of("user_name", "pv"), names);
 
             // 正常 SQL 预览的每列同样只出现一次
-            Map<String, Object> sqlPayload = Map.of("sql",
-                    "select user_name, page, 1 as pv from s2_pv_uv_statis");
+            Map<String, Object> sqlPayload =
+                    Map.of("sql", "select user_name, page, 1 as pv from s2_pv_uv_statis");
             CallToolResult sqlPreview = callTool(client, "preview_model_build",
                     Map.of("databaseId", database.getId(), "payload", sqlPayload));
             assertFalse(isError(sqlPreview), textOf(sqlPreview));
             Map<String, Object> sqlPreviewJson = parseObject(textOf(sqlPreview));
-            assertEquals(1, sqlPreviewJson.size(), String.valueOf(sqlPreviewJson));
-            Map<String, Object> sqlSchema = (Map<String, Object>) sqlPreviewJson.values()
-                    .iterator().next();
+            Map<String, Object> sqlPreviewModels =
+                    (Map<String, Object>) sqlPreviewJson.get("models");
+            assertNotNull(sqlPreviewModels, String.valueOf(sqlPreviewJson));
+            assertEquals(1, sqlPreviewModels.size(), String.valueOf(sqlPreviewModels));
+            Map<String, Object> sqlSchema =
+                    (Map<String, Object>) sqlPreviewModels.values().iterator().next();
             List<Map<String, Object>> sqlColumns =
                     (List<Map<String, Object>>) sqlSchema.get("semanticColumns");
-            List<String> sqlNames = sqlColumns.stream()
-                    .map(column -> String.valueOf(column.get("columnName")))
-                    .collect(Collectors.toList());
+            List<String> sqlNames =
+                    sqlColumns.stream().map(column -> String.valueOf(column.get("columnName")))
+                            .collect(Collectors.toList());
             assertEquals(sqlNames.size(), new java.util.HashSet<>(sqlNames).size(),
                     String.valueOf(sqlNames));
             assertTrue(sqlNames.containsAll(List.of("user_name", "page", "pv")),
                     String.valueOf(sqlNames));
+        }
+    }
+
+    private void createQualityTable(String tableName) throws Exception {
+        try (Connection connection = dataSource.getConnection();
+                Statement statement = connection.createStatement()) {
+            statement.execute("drop table if exists " + tableName);
+            statement.execute("create table " + tableName + " (id bigint comment '主键', "
+                    + "agent_id bigint comment '代理ID', " + "user_name varchar(64) comment '用户', "
+                    + "created_at timestamp comment '创建时间', " + "ts timestamp comment '时间戳', "
+                    + "content clob comment '内容', " + "latency int comment '延迟', "
+                    + "amount decimal(10,2) comment '金额')");
+        }
+    }
+
+    private Map<String, Object> findByField(List<Map<String, Object>> items, String key,
+            Object value) {
+        for (Map<String, Object> item : items) {
+            if (value.equals(item.get(key))) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testAutoBuildClassificationAndRoundTripCreate() throws Exception {
+        DatabaseResp database = createTestDatabase();
+        String tableName = "mcp_quality_" + System.currentTimeMillis();
+        createQualityTable(tableName);
+        cleanups.add(() -> {
+            try (Connection connection = dataSource.getConnection();
+                    Statement statement = connection.createStatement()) {
+                statement.execute("drop table if exists " + tableName);
+            } catch (Exception ignored) {
+                // best effort cleanup
+            }
+        });
+        String token = createToken("quality-token", Collections.singletonList(database.getId()));
+
+        try (McpSyncClient client = streamableClient(token)) {
+            client.initialize();
+
+            // preview：分类正例 + 负例断言
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("db", "semantic");
+            payload.put("tables", List.of(tableName));
+            CallToolResult preview = callTool(client, "preview_model_build",
+                    Map.of("databaseId", database.getId(), "payload", payload));
+            assertFalse(isError(preview), textOf(preview));
+            Map<String, Object> envelope = parseObject(textOf(preview));
+            assertEquals("semantic", envelope.get("db"));
+            assertEquals(List.of(tableName), envelope.get("tables"));
+            assertTrue(envelope.containsKey("models"));
+            Map<String, Object> modelsMap = (Map<String, Object>) envelope.get("models");
+            Map<String, Object> tableSchema = (Map<String, Object>) modelsMap.get(tableName);
+            List<Map<String, Object>> semanticColumns =
+                    (List<Map<String, Object>>) tableSchema.get("semanticColumns");
+            Map<String, Map<String, Object>> byColumn = new LinkedHashMap<>();
+            for (Map<String, Object> column : semanticColumns) {
+                byColumn.put(String.valueOf(column.get("columnName")), column);
+            }
+
+            // ID 列 → categorical 维度（不再是 SUM 指标），agg 为 NONE
+            assertEquals("categorical", byColumn.get("id").get("filedType"));
+            assertEquals("categorical", byColumn.get("agent_id").get("filedType"));
+            assertEquals("NONE", byColumn.get("agent_id").get("agg"));
+            // 主时间列按命名优先级命中 created_at；非主时间列归为 categorical
+            assertEquals("partition_time", byColumn.get("created_at").get("filedType"));
+            assertEquals("categorical", byColumn.get("ts").get("filedType"));
+            // 负例：长文本列不进模型
+            assertFalse(byColumn.containsKey("content"));
+            // 其余数值列默认 SUM 度量；字符串列归为 categorical
+            assertEquals("measure", byColumn.get("latency").get("filedType"));
+            assertEquals("SUM", byColumn.get("latency").get("agg"));
+            assertEquals("categorical", byColumn.get("user_name").get("filedType"));
+
+            // preview 输出直喂 create（形状一致性）+ 列级中文名映射
+            Map<String, Object> createPayload = new LinkedHashMap<>(envelope);
+            createPayload.put("columnNames", Map.of("user_name", "用户名", "latency", "耗时"));
+            CallToolResult created = callTool(client, "create_model",
+                    Map.of("databaseId", database.getId(), "payload", createPayload));
+            assertFalse(isError(created), textOf(created));
+            Long modelId = createdId(created);
+            assertNotNull(modelId);
+            cleanups.add(() -> datasourceMetadataService.deleteModel(database.getId(), modelId,
+                    DataUtils.getUser()));
+
+            // 元数据读回：中文维度名落库、time 维、内置记录数指标、无 ID 指标
+            CallToolResult metadata = callTool(client, "get_datasource_metadata", Map
+                    .of("databaseId", database.getId(), "entity", "MODEL", "keyword", tableName));
+            assertFalse(isError(metadata), textOf(metadata));
+            List<Map<String, Object>> models =
+                    (List<Map<String, Object>>) parseObject(textOf(metadata)).get("models");
+            assertEquals(1, models.size());
+            Map<String, Object> model = models.get(0);
+            assertEquals(tableName, model.get("name"));
+            List<Map<String, Object>> dimensions =
+                    (List<Map<String, Object>>) model.get("dimensions");
+            Map<String, Object> userNameDim = findByField(dimensions, "bizName", "user_name");
+            assertNotNull(userNameDim, "dimensions: " + dimensions);
+            assertEquals("用户名", userNameDim.get("name"));
+            // latency 是数值度量（耗时），出现在 metrics 而非 dimensions
+            assertNull(findByField(dimensions, "bizName", "latency"));
+            Map<String, Object> agentIdDim = findByField(dimensions, "bizName", "agent_id");
+            assertNotNull(agentIdDim);
+            assertEquals("categorical", agentIdDim.get("type"));
+            Map<String, Object> timeDim = findByField(dimensions, "type", "partition_time");
+            assertNotNull(timeDim);
+            assertEquals("created_at", timeDim.get("bizName"));
+            List<String> fields = (List<String>) model.get("fields");
+            assertTrue(fields.stream().noneMatch("content"::equals));
+            assertTrue(fields.contains("agent_id"));
+
+            List<Map<String, Object>> metrics = (List<Map<String, Object>>) model.get("metrics");
+            Map<String, Object> recordCount = findByField(metrics, "bizName", "record_count");
+            assertNotNull(recordCount);
+            assertEquals("记录数", recordCount.get("name"));
+            assertEquals("count(1)", recordCount.get("expr"));
+            // 数值列默认 SUM 度量落为指标，中文映射同步生效
+            Map<String, Object> latencyMetric = findByField(metrics, "bizName", "latency");
+            assertNotNull(latencyMetric, "metrics: " + metrics);
+            assertEquals("耗时", latencyMetric.get("name"));
+            assertNull(findByField(metrics, "bizName", "agent_id"));
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testBatchCreateModelReturnsPerTableResults() throws Exception {
+        DatabaseResp database = createTestDatabase();
+        long suffix = System.currentTimeMillis();
+        String tableA = "mcp_batch_a_" + suffix;
+        String tableB = "mcp_batch_b_" + suffix;
+        String missingTable = "mcp_missing_" + suffix;
+        createQualityTable(tableA);
+        createQualityTable(tableB);
+        cleanups.add(() -> {
+            try (Connection connection = dataSource.getConnection();
+                    Statement statement = connection.createStatement()) {
+                statement.execute("drop table if exists " + tableA);
+                statement.execute("drop table if exists " + tableB);
+            } catch (Exception ignored) {
+                // best effort cleanup
+            }
+        });
+        String token = createToken("batch-token", Collections.singletonList(database.getId()));
+
+        try (McpSyncClient client = streamableClient(token)) {
+            client.initialize();
+
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("db", "semantic");
+            payload.put("tables", List.of(tableA, tableB, missingTable));
+            CallToolResult result = callTool(client, "create_model",
+                    Map.of("databaseId", database.getId(), "payload", payload));
+            // 批量建模不整体报错，逐表回显结果
+            assertFalse(isError(result), textOf(result));
+            List<Map<String, Object>> batchResult = parseList(textOf(result));
+            assertEquals(3, batchResult.size());
+
+            Map<String, Object> first = findByField(batchResult, "table", tableA);
+            assertNotNull(first);
+            assertNotNull(first.get("modelId"));
+            assertNull(first.get("error"));
+            Long modelAId = ((Number) first.get("modelId")).longValue();
+            cleanups.add(() -> datasourceMetadataService.deleteModel(database.getId(), modelAId,
+                    DataUtils.getUser()));
+
+            Map<String, Object> second = findByField(batchResult, "table", tableB);
+            assertNotNull(second);
+            assertNotNull(second.get("modelId"));
+            Long modelBId = ((Number) second.get("modelId")).longValue();
+            cleanups.add(() -> datasourceMetadataService.deleteModel(database.getId(), modelBId,
+                    DataUtils.getUser()));
+
+            // 故意失败表：回显 error 且无 modelId，其余表不受影响
+            Map<String, Object> failed = findByField(batchResult, "table", missingTable);
+            assertNotNull(failed);
+            assertNull(failed.get("modelId"));
+            assertTrue(String.valueOf(failed.get("error")).contains(missingTable),
+                    String.valueOf(failed.get("error")));
+
+            // 批量创建成功表逐表独立建模，且都带内置记录数指标
+            CallToolResult metadata = callTool(client, "get_datasource_metadata",
+                    Map.of("databaseId", database.getId(), "entity", "MODEL", "keyword",
+                            String.valueOf(suffix)));
+            assertFalse(isError(metadata), textOf(metadata));
+            List<Map<String, Object>> models =
+                    (List<Map<String, Object>>) parseObject(textOf(metadata)).get("models");
+            assertEquals(2, models.size());
+            for (Map<String, Object> model : models) {
+                List<Map<String, Object>> metrics =
+                        (List<Map<String, Object>>) model.get("metrics");
+                assertNotNull(findByField(metrics, "bizName", "record_count"));
+            }
         }
     }
 }
