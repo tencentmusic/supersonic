@@ -107,9 +107,11 @@ CREATE TABLE IF NOT EXISTS s2_chat_parse (
     query_text varchar(500) DEFAULT NULL,
     user_name varchar(150) DEFAULT NULL,
     parse_info text NOT NULL,
-    is_candidate integer DEFAULT 1,
-    CONSTRAINT commonIndex UNIQUE (question_id)
+    is_candidate integer DEFAULT 1
 );
+
+-- one question may have multiple parse rows (parse_id 0..n), so this must NOT be unique
+CREATE INDEX IF NOT EXISTS commonIndex ON s2_chat_parse (question_id);
 
 CREATE TABLE IF NOT EXISTS s2_chat_query (
     question_id SERIAL PRIMARY KEY,
