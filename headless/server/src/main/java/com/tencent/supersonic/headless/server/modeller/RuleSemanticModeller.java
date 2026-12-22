@@ -31,10 +31,19 @@ public class RuleSemanticModeller implements SemanticModeller {
         semanticColumn.setComment(dbColumn.getComment());
         semanticColumn.setDataType(dbColumn.getDataType());
         semanticColumn.setFiledType(dbColumn.getFieldType());
-        if (FieldType.measure.equals(dbColumn.getFieldType())) {
+        if (isKeyColumn(dbColumn)) {
+            // 主键/外键默认归为维度：不参与聚合，由 ModelConverter 的 primary_key/foreign_key
+            // 映射管道转成 Identify
+            semanticColumn.setAgg(AggOperatorEnum.NONE);
+        } else if (FieldType.measure.equals(dbColumn.getFieldType())) {
             semanticColumn.setAgg(AggOperatorEnum.SUM);
         }
         return semanticColumn;
+    }
+
+    private boolean isKeyColumn(DBColumn dbColumn) {
+        return FieldType.primary_key.equals(dbColumn.getFieldType())
+                || FieldType.foreign_key.equals(dbColumn.getFieldType());
     }
 
 }
