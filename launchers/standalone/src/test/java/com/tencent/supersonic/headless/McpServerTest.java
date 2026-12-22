@@ -15,6 +15,7 @@ import com.tencent.supersonic.headless.api.pojo.response.DatabaseResp;
 import com.tencent.supersonic.headless.api.pojo.response.DatasourceMetadataResp;
 import com.tencent.supersonic.headless.api.pojo.response.MetricResp;
 import com.tencent.supersonic.headless.api.pojo.response.ModelResp;
+import com.tencent.supersonic.headless.server.service.DataSetService;
 import com.tencent.supersonic.headless.server.service.DatabaseService;
 import com.tencent.supersonic.headless.server.service.DatasourceMetadataService;
 import com.tencent.supersonic.headless.server.service.DomainService;
@@ -62,15 +63,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 public class McpServerTest extends BaseApplication {
 
-    private static final List<String> EXPECTED_TOOLS =
-            List.of("list_datasources", "get_datasource_metadata", "preview_model_build",
-                    "create_model", "update_model", "delete_model", "update_model_status",
-                    "create_metric", "update_metric", "delete_metric", "update_metric_status",
-                    "create_dimension", "update_dimension", "delete_dimension",
-                    "update_dimension_status", "create_model_relation", "update_model_relation",
-                    "delete_model_relation", "list_table_schemas", "get_table_schema",
-                    "list_domains", "create_domain", "update_domain", "list_agents", "create_agent",
-                    "update_agent", "update_agent_status", "bind_agent_datasets", "delete_agent");
+    private static final List<String> EXPECTED_TOOLS = List.of("list_datasources",
+            "get_datasource_metadata", "preview_model_build", "create_model", "update_model",
+            "delete_model", "update_model_status", "create_metric", "update_metric",
+            "delete_metric", "update_metric_status", "create_dimension", "update_dimension",
+            "delete_dimension", "update_dimension_status", "create_model_relation",
+            "update_model_relation", "delete_model_relation", "list_table_schemas",
+            "get_table_schema", "list_domains", "create_domain", "update_domain", "list_datasets",
+            "create_dataset", "update_dataset", "delete_dataset", "list_agents", "create_agent",
+            "update_agent", "update_agent_status", "bind_agent_datasets", "delete_agent");
 
     @LocalServerPort
     private int port;
@@ -86,6 +87,9 @@ public class McpServerTest extends BaseApplication {
 
     @Autowired
     private DomainService domainService;
+
+    @Autowired
+    private DataSetService dataSetService;
 
     @Autowired
     private MetricService metricService;
@@ -331,6 +335,37 @@ public class McpServerTest extends BaseApplication {
                 .findFirst().orElseThrow();
     }
 
+    private Map<String, Object> createDatasetViaMcp(McpSyncClient client,
+            Map<String, Object> args) {
+        CallToolResult result = callTool(client, "create_dataset", args);
+        assertFalse(isError(result), textOf(result));
+        Map<String, Object> dataset = parseObject(textOf(result));
+        Long id = ((Number) dataset.get("id")).longValue();
+        cleanups.add(() -> dataSetService.delete(id, DataUtils.getUser()));
+        return dataset;
+    }
+
+    private Map<String, Object> webDataset(Long datasetId) throws Exception {
+        Map<String, Object> resp = apiGet("/api/semantic/dataSet/" + datasetId);
+        assertEquals(200, resp.get("code"), String.valueOf(resp.get("msg")));
+        return (Map<String, Object>) resp.get("data");
+    }
+
+    /** 测试用快速建模：sql 单模型路径，自动登记模型清理。 */
+    private ModelResp createModelForTest(DatabaseResp database, String name, String bizName)
+            throws Exception {
+        User admin = DataUtils.getUser();
+        ModelResp model =
+                datasourceMetadataService
+                        .createModel(database.getId(),
+                                Map.of("name", name, "bizName", bizName, "sql",
+                                        "select user_name, page, 1 as pv from s2_pv_uv_statis"),
+                                admin);
+        cleanups.add(() -> datasourceMetadataService.deleteModel(database.getId(), model.getId(),
+                admin));
+        return model;
+    }
+
     private List<Long> longIds(Object value) {
         return ((List<?>) value).stream().map(id -> ((Number) id).longValue())
                 .collect(Collectors.toList());
@@ -561,6 +596,342 @@ public class McpServerTest extends BaseApplication {
             Map<String, Object> topLevel = parseObject(textOf(moveToTop));
             assertEquals(0, ((Number) topLevel.get("parentId")).intValue());
             assertEquals("mcp_rename2_" + suffix + "/", topLevel.get("fullPath"));
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testListDatasetsReturnsGlobalFilteredList() throws Exception {
+        // 数据集是全局资源：token 只绑定其他数据源也能看到全部数据集（含演示数据集）
+        DatabaseResp otherDatabase = createTestDatabase();
+        String token =
+                createToken("dataset-list-token", Collections.singletonList(otherDatabase.getId()));
+        try (McpSyncClient client = streamableClient(token)) {
+            client.initialize();
+            CallToolResult listResult = callTool(client, "list_datasets", Map.of());
+            assertFalse(isError(listResult), textOf(listResult));
+            List<Map<String, Object>> datasets = parseList(textOf(listResult));
+            assertFalse(datasets.isEmpty());
+            for (Map<String, Object> dataset : datasets) {
+                assertTrue(
+                        dataset.keySet()
+                                .containsAll(List.of("id", "name", "bizName", "description",
+                                        "domainId", "modelIds", "status")),
+                        String.valueOf(dataset.keySet()));
+            }
+            Map<String, Object> visitsDataset =
+                    datasets.stream().filter(dataset -> "超音数数据集".equals(dataset.get("name")))
+                            .findFirst().orElseThrow();
+            assertFalse(longIds(visitsDataset.get("modelIds")).isEmpty());
+
+            // keyword 命中/未命中
+            CallToolResult hit = callTool(client, "list_datasets", Map.of("keyword", "超音数"));
+            assertFalse(isError(hit), textOf(hit));
+            assertTrue(parseList(textOf(hit)).stream()
+                    .anyMatch(dataset -> "超音数数据集".equals(dataset.get("name"))));
+            CallToolResult miss = callTool(client, "list_datasets",
+                    Map.of("keyword", "no_such_dataset_kw_" + System.currentTimeMillis()));
+            assertFalse(isError(miss), textOf(miss));
+            assertTrue(parseList(textOf(miss)).isEmpty());
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testCreateDatasetValidatesAndPersists() throws Exception {
+        DatabaseResp database = createTestDatabase();
+        User admin = DataUtils.getUser();
+        long suffix = System.currentTimeMillis();
+        ModelResp modelA = createModelForTest(database, "MCP数据集模型A" + suffix, "mcp_dsa_" + suffix);
+        ModelResp modelB = createModelForTest(database, "MCP数据集模型B" + suffix, "mcp_dsb_" + suffix);
+        String token =
+                createToken("dataset-create-token", Collections.singletonList(database.getId()));
+        try (McpSyncClient client = streamableClient(token)) {
+            client.initialize();
+
+            // 负例：缺 name / 缺 domainId / 缺 configs / 空数组 / 模型 id 不存在 / 主题域不存在
+            CallToolResult missingName =
+                    callTool(client, "create_dataset", Map.of("domainId", 1, "dataSetModelConfigs",
+                            List.of(Map.of("id", modelA.getId(), "includesAll", true))));
+            assertTrue(isError(missingName));
+            assertTrue(textOf(missingName).contains("name"), textOf(missingName));
+
+            CallToolResult blankName = callTool(client, "create_dataset", Map.of("name", "   ",
+                    "domainId", 1, "dataSetModelConfigs", List.of(Map.of("id", modelA.getId()))));
+            assertTrue(isError(blankName));
+            assertTrue(textOf(blankName).contains("name"), textOf(blankName));
+
+            CallToolResult missingDomain =
+                    callTool(client, "create_dataset", Map.of("name", "缺主题域数据集" + suffix,
+                            "dataSetModelConfigs", List.of(Map.of("id", modelA.getId()))));
+            assertTrue(isError(missingDomain));
+            assertTrue(textOf(missingDomain).contains("domainId"), textOf(missingDomain));
+
+            CallToolResult missingConfigs = callTool(client, "create_dataset",
+                    Map.of("name", "缺配置数据集" + suffix, "domainId", 1));
+            assertTrue(isError(missingConfigs));
+            assertTrue(textOf(missingConfigs).contains("dataSetModelConfigs"),
+                    textOf(missingConfigs));
+
+            CallToolResult emptyConfigs = callTool(client, "create_dataset", Map.of("name",
+                    "空配置数据集" + suffix, "domainId", 1, "dataSetModelConfigs", List.of()));
+            assertTrue(isError(emptyConfigs));
+            assertTrue(textOf(emptyConfigs).contains("dataSetModelConfigs"), textOf(emptyConfigs));
+
+            CallToolResult unknownModel = callTool(client, "create_dataset",
+                    Map.of("name", "幽灵模型数据集" + suffix, "domainId", 1, "dataSetModelConfigs",
+                            List.of(Map.of("id", 99999999L, "includesAll", true))));
+            assertTrue(isError(unknownModel));
+            assertTrue(textOf(unknownModel).contains("模型不存在"), textOf(unknownModel));
+
+            CallToolResult unknownDomain = callTool(client, "create_dataset",
+                    Map.of("name", "幽灵域数据集" + suffix, "domainId", 99999999L, "dataSetModelConfigs",
+                            List.of(Map.of("id", modelA.getId()))));
+            assertTrue(isError(unknownDomain));
+            assertTrue(textOf(unknownDomain).contains("主题域"), textOf(unknownDomain));
+
+            // 正例：模型 A 全量覆盖 + 模型 B 指定指标（内置记录数）
+            Map<String, Object> domain = createDomainViaMcp(client,
+                    Map.of("name", "MCP数据集域" + suffix, "bizName", "mcp_ds_domain_" + suffix));
+            com.tencent.supersonic.headless.api.pojo.response.DatasourceModelMetadata modelBMeta =
+                    datasourceMetadataService.getMetadata(database.getId(), admin).getModels()
+                            .stream().filter(model -> modelB.getId().equals(model.getId()))
+                            .findFirst().orElseThrow();
+            Long recordCountMetricId = modelBMeta.getMetrics().stream()
+                    .filter(metric -> "record_count".equals(metric.getBizName())).findFirst()
+                    .orElseThrow().getId();
+
+            Map<String, Object> args = new LinkedHashMap<>();
+            args.put("name", "MCP测试数据集" + suffix);
+            args.put("bizName", "mcp_dataset_" + suffix);
+            args.put("description", "由 MCP 创建的数据集");
+            args.put("domainId", domain.get("id"));
+            args.put("dataSetModelConfigs",
+                    List.of(Map.of("id", modelA.getId(), "includesAll", true),
+                            Map.of("id", modelB.getId(), "includesAll", false, "metrics",
+                                    List.of(recordCountMetricId))));
+            Map<String, Object> created = createDatasetViaMcp(client, args);
+            Long datasetId = ((Number) created.get("id")).longValue();
+            assertEquals("MCP测试数据集" + suffix, created.get("name"));
+            assertEquals("mcp_dataset_" + suffix, created.get("bizName"));
+            assertEquals("由 MCP 创建的数据集", created.get("description"));
+            assertEquals(((Number) domain.get("id")).longValue(),
+                    ((Number) created.get("domainId")).longValue());
+            assertEquals(1, ((Number) created.get("status")).intValue());
+            assertEquals(List.of(modelA.getId(), modelB.getId()), longIds(created.get("modelIds")));
+            List<Map<String, Object>> configs =
+                    (List<Map<String, Object>>) created.get("dataSetModelConfigs");
+            assertEquals(2, configs.size(), String.valueOf(configs));
+            Map<String, Object> configA = configs.stream().filter(
+                    config -> modelA.getId().longValue() == ((Number) config.get("id")).longValue())
+                    .findFirst().orElseThrow();
+            assertEquals(Boolean.TRUE, configA.get("includesAll"));
+            assertTrue(longIds(configA.get("dimensions")).isEmpty());
+            assertTrue(longIds(configA.get("metrics")).isEmpty());
+            Map<String, Object> configB = configs.stream().filter(
+                    config -> modelB.getId().longValue() == ((Number) config.get("id")).longValue())
+                    .findFirst().orElseThrow();
+            assertEquals(Boolean.FALSE, configB.get("includesAll"));
+            assertEquals(List.of(recordCountMetricId), longIds(configB.get("metrics")));
+
+            // list_datasets 立即可见
+            CallToolResult listed =
+                    callTool(client, "list_datasets", Map.of("keyword", "mcp_dataset_" + suffix));
+            assertFalse(isError(listed), textOf(listed));
+            List<Map<String, Object>> hits = parseList(textOf(listed));
+            assertEquals(1, hits.size(), String.valueOf(hits));
+            assertEquals(List.of(modelA.getId(), modelB.getId()),
+                    longIds(hits.get(0).get("modelIds")));
+
+            // REST 读回（与网页端同一份真相）
+            Map<String, Object> webDataset = webDataset(datasetId);
+            assertEquals("MCP测试数据集" + suffix, webDataset.get("name"));
+            assertEquals("mcp_dataset_" + suffix, webDataset.get("bizName"));
+            assertEquals("admin", webDataset.get("createdBy"));
+            Map<String, Object> webList =
+                    apiGet("/api/semantic/dataSet/getDataSetList?domainId=" + domain.get("id"));
+            assertEquals(200, webList.get("code"), String.valueOf(webList.get("msg")));
+            List<Map<String, Object>> webDatasets = (List<Map<String, Object>>) webList.get("data");
+            assertEquals(1, webDatasets.size());
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testUpdateDatasetMergesFieldsAndValidates() throws Exception {
+        DatabaseResp database = createTestDatabase();
+        long suffix = System.currentTimeMillis();
+        ModelResp modelA =
+                createModelForTest(database, "MCP更新数据集模型A" + suffix, "mcp_usa_" + suffix);
+        ModelResp modelB =
+                createModelForTest(database, "MCP更新数据集模型B" + suffix, "mcp_usb_" + suffix);
+        String token =
+                createToken("dataset-update-token", Collections.singletonList(database.getId()));
+        try (McpSyncClient client = streamableClient(token)) {
+            client.initialize();
+            Map<String, Object> domain = createDomainViaMcp(client,
+                    Map.of("name", "MCP更新数据集域" + suffix, "bizName", "mcp_us_domain_" + suffix));
+            Map<String, Object> created = createDatasetViaMcp(client,
+                    Map.of("name", "MCP更新数据集" + suffix, "bizName", "mcp_update_ds_" + suffix,
+                            "description", "初始描述", "domainId", domain.get("id"),
+                            "dataSetModelConfigs",
+                            List.of(Map.of("id", modelA.getId(), "includesAll", true),
+                                    Map.of("id", modelB.getId(), "includesAll", true))));
+            Long datasetId = ((Number) created.get("id")).longValue();
+
+            // 只改名：其余字段保持原值
+            CallToolResult renamed = callTool(client, "update_dataset",
+                    Map.of("datasetId", datasetId, "name", "MCP更新数据集改名" + suffix));
+            assertFalse(isError(renamed), textOf(renamed));
+            Map<String, Object> renamedDataset = parseObject(textOf(renamed));
+            assertEquals("MCP更新数据集改名" + suffix, renamedDataset.get("name"));
+            assertEquals("mcp_update_ds_" + suffix, renamedDataset.get("bizName"));
+            assertEquals("初始描述", renamedDataset.get("description"));
+            assertEquals(List.of(modelA.getId(), modelB.getId()),
+                    longIds(renamedDataset.get("modelIds")));
+
+            // 只改描述：名称保持
+            CallToolResult described = callTool(client, "update_dataset",
+                    Map.of("datasetId", datasetId, "description", "更新后的描述"));
+            assertFalse(isError(described), textOf(described));
+            Map<String, Object> describedDataset = parseObject(textOf(described));
+            assertEquals("MCP更新数据集改名" + suffix, describedDataset.get("name"));
+            assertEquals("更新后的描述", describedDataset.get("description"));
+
+            // 只改模型覆盖：剔除模型 B，bizName 等未传字段保持
+            CallToolResult narrowed = callTool(client, "update_dataset",
+                    Map.of("datasetId", datasetId, "dataSetModelConfigs",
+                            List.of(Map.of("id", modelA.getId(), "includesAll", true))));
+            assertFalse(isError(narrowed), textOf(narrowed));
+            Map<String, Object> narrowedDataset = parseObject(textOf(narrowed));
+            assertEquals(List.of(modelA.getId()), longIds(narrowedDataset.get("modelIds")));
+            assertEquals("mcp_update_ds_" + suffix, narrowedDataset.get("bizName"));
+            assertEquals("更新后的描述", narrowedDataset.get("description"));
+
+            // 负例：未知 datasetId / 更新时模型 id 不存在 / 非法 includesAll
+            CallToolResult unknown = callTool(client, "update_dataset",
+                    Map.of("datasetId", 99999999L, "name", "不存在"));
+            assertTrue(isError(unknown));
+            assertTrue(textOf(unknown).contains("不存在"), textOf(unknown));
+
+            CallToolResult unknownModel = callTool(client, "update_dataset", Map.of("datasetId",
+                    datasetId, "dataSetModelConfigs", List.of(Map.of("id", 99999999L))));
+            assertTrue(isError(unknownModel));
+            assertTrue(textOf(unknownModel).contains("模型不存在"), textOf(unknownModel));
+
+            CallToolResult badIncludesAll = callTool(client, "update_dataset",
+                    Map.of("datasetId", datasetId, "dataSetModelConfigs",
+                            List.of(Map.of("id", modelA.getId(), "includesAll", "maybe"))));
+            assertTrue(isError(badIncludesAll));
+            assertTrue(textOf(badIncludesAll).contains("includesAll"), textOf(badIncludesAll));
+
+            // REST 读回合并结果
+            Map<String, Object> webDataset = webDataset(datasetId);
+            assertEquals("MCP更新数据集改名" + suffix, webDataset.get("name"));
+            assertEquals("更新后的描述", webDataset.get("description"));
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testDeleteDatasetRemovesDataset() throws Exception {
+        DatabaseResp database = createTestDatabase();
+        long suffix = System.currentTimeMillis();
+        ModelResp model = createModelForTest(database, "MCP删除数据集模型" + suffix, "mcp_dsd_" + suffix);
+        String token =
+                createToken("dataset-delete-token", Collections.singletonList(database.getId()));
+        try (McpSyncClient client = streamableClient(token)) {
+            client.initialize();
+            Map<String, Object> created = createDatasetViaMcp(client,
+                    Map.of("name", "MCP删除数据集" + suffix, "domainId", 1, "dataSetModelConfigs",
+                            List.of(Map.of("id", model.getId(), "includesAll", true))));
+            Long datasetId = ((Number) created.get("id")).longValue();
+            assertNotNull(webDataset(datasetId));
+
+            CallToolResult deleted =
+                    callTool(client, "delete_dataset", Map.of("datasetId", datasetId));
+            assertFalse(isError(deleted), textOf(deleted));
+
+            // list_datasets 不再返回软删除的数据集
+            CallToolResult listed =
+                    callTool(client, "list_datasets", Map.of("keyword", "MCP删除数据集" + suffix));
+            assertFalse(isError(listed), textOf(listed));
+            assertTrue(parseList(textOf(listed)).isEmpty());
+
+            // 再次删除报不存在（软删除后不可再删/不可见）
+            CallToolResult twice =
+                    callTool(client, "delete_dataset", Map.of("datasetId", datasetId));
+            assertTrue(isError(twice));
+            assertTrue(textOf(twice).contains("不存在"), textOf(twice));
+
+            CallToolResult unknown =
+                    callTool(client, "delete_dataset", Map.of("datasetId", 99999999L));
+            assertTrue(isError(unknown));
+            assertTrue(textOf(unknown).contains("不存在"), textOf(unknown));
+        }
+    }
+
+    /** issue #21 全链路：建模 → create_dataset → create_agent 绑 datasetId → list_agents 回读；全程无 SQL 直改。 */
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testCreateDatasetFullChainToAgentBinding() throws Exception {
+        DatabaseResp database = createTestDatabase();
+        User admin = DataUtils.getUser();
+        long suffix = System.currentTimeMillis();
+        String token = createToken("fullchain-token", Collections.singletonList(database.getId()));
+        try (McpSyncClient client = streamableClient(token)) {
+            client.initialize();
+
+            // ① create_model：纯 MCP 建模
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("name", "MCP全链路模型" + suffix);
+            payload.put("bizName", "mcp_chain_model_" + suffix);
+            payload.put("sql", "select user_name, page, 1 as pv from s2_pv_uv_statis");
+            CallToolResult createdModel = callTool(client, "create_model",
+                    Map.of("databaseId", database.getId(), "payload", payload));
+            assertFalse(isError(createdModel), textOf(createdModel));
+            Long modelId = createdId(createdModel);
+            cleanups.add(
+                    () -> datasourceMetadataService.deleteModel(database.getId(), modelId, admin));
+
+            // ② get_datasource_metadata 立即可见
+            Map<String, Object> metadata = readMetadata(client, database.getId(),
+                    Map.of("entity", "MODEL", "modelId", modelId));
+            List<Map<String, Object>> models = (List<Map<String, Object>>) metadata.get("models");
+            assertEquals(1, models.size(), String.valueOf(models));
+
+            // ③ create_dataset 覆盖该模型（chat 层按 s2_data_set 解析，建模后必须建数据集）
+            Map<String, Object> dataset = createDatasetViaMcp(client,
+                    Map.of("name", "MCP全链路数据集" + suffix, "bizName", "mcp_chain_ds_" + suffix,
+                            "domainId", 1, "dataSetModelConfigs",
+                            List.of(Map.of("id", modelId, "includesAll", true))));
+            Long datasetId = ((Number) dataset.get("id")).longValue();
+
+            // ④ list_datasets 能同时看到 demo 数据集与新建数据集
+            CallToolResult listedDatasets = callTool(client, "list_datasets", Map.of());
+            assertFalse(isError(listedDatasets), textOf(listedDatasets));
+            List<Map<String, Object>> allDatasets = parseList(textOf(listedDatasets));
+            assertTrue(allDatasets.stream().anyMatch(item -> "超音数数据集".equals(item.get("name"))));
+            assertTrue(allDatasets.stream().anyMatch(
+                    item -> datasetId.longValue() == ((Number) item.get("id")).longValue()));
+
+            // ⑤ create_agent 绑定数据集 id（s2_data_set.id），list_agents 回读
+            Map<String, Object> agent = createAgentViaMcp(client,
+                    Map.of("name", "MCP全链路助理" + suffix, "datasetIds", List.of(datasetId)));
+            assertEquals(List.of(datasetId), longIds(agent.get("dataSetIds")));
+            CallToolResult listedAgents =
+                    callTool(client, "list_agents", Map.of("keyword", "MCP全链路助理" + suffix));
+            assertFalse(isError(listedAgents), textOf(listedAgents));
+            List<Map<String, Object>> agents = parseList(textOf(listedAgents));
+            assertEquals(1, agents.size());
+            assertEquals(List.of(datasetId), longIds(agents.get(0).get("dataSetIds")));
+
+            // ⑥ chat 层解析口径：模型 → 数据集映射可消费（等价于 query 上下文 modelIdToDataSetIds）
+            Map<Long, List<Long>> modelIdToDataSetIds =
+                    dataSetService.getModelIdToDataSetIds(List.of(datasetId), admin);
+            assertTrue(modelIdToDataSetIds.containsKey(modelId),
+                    String.valueOf(modelIdToDataSetIds));
+            assertTrue(modelIdToDataSetIds.get(modelId).contains(datasetId));
         }
     }
 
@@ -973,7 +1344,10 @@ public class McpServerTest extends BaseApplication {
         List<String> datasourceIdsByTransport = new ArrayList<>();
         List<String> metadataByTransport = new ArrayList<>();
         List<String> domainsByTransport = new ArrayList<>();
+        List<String> datasetsByTransport = new ArrayList<>();
         List<String> agentsByTransport = new ArrayList<>();
+
+        Long demoModelId = metadata.getModels().get(0).getId();
 
         for (McpSyncClient client : new McpSyncClient[] {streamableClient(token),
                         sseClient(token)}) {
@@ -1018,12 +1392,19 @@ public class McpServerTest extends BaseApplication {
                 assertFalse(isError(agentResult), textOf(agentResult));
                 assertFalse(parseList(textOf(agentResult)).isEmpty());
                 agentsByTransport.add(textOf(agentResult));
+
+                // 数据集组同样在两种传输上可用且返回一致
+                CallToolResult datasetResult = callTool(client, "list_datasets", Map.of());
+                assertFalse(isError(datasetResult), textOf(datasetResult));
+                assertFalse(parseList(textOf(datasetResult)).isEmpty());
+                datasetsByTransport.add(textOf(datasetResult));
             }
         }
         assertEquals(toolNamesByTransport.get(0), toolNamesByTransport.get(1));
         assertEquals(datasourceIdsByTransport.get(0), datasourceIdsByTransport.get(1));
         assertEquals(metadataByTransport.get(0), metadataByTransport.get(1));
         assertEquals(domainsByTransport.get(0), domainsByTransport.get(1));
+        assertEquals(datasetsByTransport.get(0), datasetsByTransport.get(1));
         assertEquals(agentsByTransport.get(0), agentsByTransport.get(1));
 
         // create_domain / update_domain 在两种传输上都可用
@@ -1053,6 +1434,21 @@ public class McpServerTest extends BaseApplication {
                 CallToolResult deletedAgent =
                         callTool(client, "delete_agent", Map.of("agentId", createdAgent.get("id")));
                 assertFalse(isError(deletedAgent), textOf(deletedAgent));
+
+                // 数据集组写工具同样在两种传输上可用（创建→更新→删除）
+                Map<String, Object> createdDataset = createDatasetViaMcp(client,
+                        Map.of("name", "MCP传输数据集" + suffix + index, "domainId", 1,
+                                "dataSetModelConfigs",
+                                List.of(Map.of("id", demoModelId, "includesAll", true))));
+                CallToolResult renamedDataset =
+                        callTool(client, "update_dataset", Map.of("datasetId",
+                                createdDataset.get("id"), "description", "由传输 " + index + " 更新"));
+                assertFalse(isError(renamedDataset), textOf(renamedDataset));
+                assertEquals("由传输 " + index + " 更新",
+                        parseObject(textOf(renamedDataset)).get("description"));
+                CallToolResult deletedDataset = callTool(client, "delete_dataset",
+                        Map.of("datasetId", createdDataset.get("id")));
+                assertFalse(isError(deletedDataset), textOf(deletedDataset));
             }
         }
     }
