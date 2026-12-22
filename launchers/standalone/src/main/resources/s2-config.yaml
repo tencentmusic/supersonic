@@ -3,6 +3,13 @@ s2:
     cache:
       enable: true
 
+  model:
+    building:
+      # LLM 建模时是否加载内置建模示例（s2-buildModel-exemplar.json）作为 few-shot 参考；
+      # 未配置时默认开启（true），仅当显式配置为 false 时禁用
+      exemplars:
+        enabled: true
+
   parser:
     strategy: ONE_PASS_SELF_CONSISTENCY
     exemplar-recall:
