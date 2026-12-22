@@ -7,7 +7,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tencent.supersonic.BaseApplication;
 import com.tencent.supersonic.auth.api.authentication.pojo.UserWithPassword;
 import com.tencent.supersonic.auth.authentication.utils.TokenService;
+import com.tencent.supersonic.chat.server.service.AgentService;
 import com.tencent.supersonic.common.pojo.User;
+import com.tencent.supersonic.demo.S2VisitsDemo;
 import com.tencent.supersonic.headless.api.pojo.request.DatabaseReq;
 import com.tencent.supersonic.headless.api.pojo.response.DatabaseResp;
 import com.tencent.supersonic.headless.api.pojo.response.DatasourceMetadataResp;
@@ -60,13 +62,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 public class McpServerTest extends BaseApplication {
 
-    private static final List<String> EXPECTED_TOOLS = List.of("list_datasources",
-            "get_datasource_metadata", "preview_model_build", "create_model", "update_model",
-            "delete_model", "update_model_status", "create_metric", "update_metric",
-            "delete_metric", "update_metric_status", "create_dimension", "update_dimension",
-            "delete_dimension", "update_dimension_status", "create_model_relation",
-            "update_model_relation", "delete_model_relation", "list_table_schemas",
-            "get_table_schema", "list_domains", "create_domain", "update_domain");
+    private static final List<String> EXPECTED_TOOLS =
+            List.of("list_datasources", "get_datasource_metadata", "preview_model_build",
+                    "create_model", "update_model", "delete_model", "update_model_status",
+                    "create_metric", "update_metric", "delete_metric", "update_metric_status",
+                    "create_dimension", "update_dimension", "delete_dimension",
+                    "update_dimension_status", "create_model_relation", "update_model_relation",
+                    "delete_model_relation", "list_table_schemas", "get_table_schema",
+                    "list_domains", "create_domain", "update_domain", "list_agents", "create_agent",
+                    "update_agent", "update_agent_status", "bind_agent_datasets", "delete_agent");
 
     @LocalServerPort
     private int port;
@@ -85,6 +89,9 @@ public class McpServerTest extends BaseApplication {
 
     @Autowired
     private MetricService metricService;
+
+    @Autowired
+    private AgentService agentService;
 
     @Autowired
     private TokenService tokenService;
@@ -304,6 +311,29 @@ public class McpServerTest extends BaseApplication {
         List<Map<String, Object>> domains = (List<Map<String, Object>>) resp.get("data");
         return domains.stream().filter(entry -> ((Number) entry.get("id")).longValue() == domainId)
                 .findFirst().orElseThrow();
+    }
+
+    private Map<String, Object> createAgentViaMcp(McpSyncClient client, Map<String, Object> args) {
+        CallToolResult result = callTool(client, "create_agent", args);
+        assertFalse(isError(result), textOf(result));
+        Map<String, Object> agent = parseObject(textOf(result));
+        Integer id = ((Number) agent.get("id")).intValue();
+        cleanups.add(() -> agentService.deleteAgent(id));
+        return agent;
+    }
+
+    private Map<String, Object> webAgent(Integer agentId) throws Exception {
+        Map<String, Object> resp = apiGet("/api/chat/agent/getAgentList");
+        assertEquals(200, resp.get("code"), String.valueOf(resp.get("msg")));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> agents = (List<Map<String, Object>>) resp.get("data");
+        return agents.stream().filter(entry -> ((Number) entry.get("id")).intValue() == agentId)
+                .findFirst().orElseThrow();
+    }
+
+    private List<Long> longIds(Object value) {
+        return ((List<?>) value).stream().map(id -> ((Number) id).longValue())
+                .collect(Collectors.toList());
     }
 
     @Test
@@ -535,6 +565,262 @@ public class McpServerTest extends BaseApplication {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    public void testListAgentsKeywordAndView() throws Exception {
+        String token = createToken("agent-list-token",
+                Collections.singletonList(demoMetadata().getDatabaseId()));
+        try (McpSyncClient client = streamableClient(token)) {
+            client.initialize();
+
+            // 全量列出：能看到演示助理，字段齐备
+            CallToolResult listResult = callTool(client, "list_agents", Map.of());
+            assertFalse(isError(listResult), textOf(listResult));
+            List<Map<String, Object>> agents = parseList(textOf(listResult));
+            assertFalse(agents.isEmpty());
+            for (Map<String, Object> agent : agents) {
+                assertTrue(agent.keySet()
+                        .containsAll(List.of("id", "name", "description", "status", "dataSetIds",
+                                "admins", "viewers", "adminOrgs", "viewOrgs", "isOpen")),
+                        String.valueOf(agent.keySet()));
+            }
+            Map<String, Object> visitsAgent = agents.stream()
+                    .filter(agent -> S2VisitsDemo.AGENT_NAME.equals(agent.get("name"))).findFirst()
+                    .orElseThrow();
+            assertFalse(longIds(visitsAgent.get("dataSetIds")).isEmpty());
+            assertEquals(List.of("tom"), visitsAgent.get("admins"));
+
+            // keyword 命中/未命中
+            CallToolResult hit =
+                    callTool(client, "list_agents", Map.of("keyword", S2VisitsDemo.AGENT_NAME));
+            assertFalse(isError(hit), textOf(hit));
+            List<Map<String, Object>> hits = parseList(textOf(hit));
+            assertEquals(1, hits.size());
+            assertEquals(S2VisitsDemo.AGENT_NAME, hits.get(0).get("name"));
+            CallToolResult miss = callTool(client, "list_agents",
+                    Map.of("keyword", "no_such_agent_kw_" + System.currentTimeMillis()));
+            assertFalse(isError(miss), textOf(miss));
+            assertTrue(parseList(textOf(miss)).isEmpty());
+
+            // VIEWER/ADMIN 视角都可用，非法视角报错
+            CallToolResult adminView = callTool(client, "list_agents", Map.of("view", "ADMIN"));
+            assertFalse(isError(adminView), textOf(adminView));
+            assertFalse(parseList(textOf(adminView)).isEmpty());
+            CallToolResult viewerView = callTool(client, "list_agents", Map.of("view", "VIEWER"));
+            assertFalse(isError(viewerView), textOf(viewerView));
+            CallToolResult badView = callTool(client, "list_agents", Map.of("view", "WRONG"));
+            assertTrue(isError(badView));
+            assertTrue(textOf(badView).contains("view"), textOf(badView));
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testCreateAgentValidatesAndPersists() throws Exception {
+        String token = createToken("agent-create-token",
+                Collections.singletonList(demoMetadata().getDatabaseId()));
+        try (McpSyncClient client = streamableClient(token)) {
+            client.initialize();
+
+            CallToolResult missingName = callTool(client, "create_agent", Map.of());
+            assertTrue(isError(missingName));
+            assertTrue(textOf(missingName).contains("name"), textOf(missingName));
+
+            CallToolResult blankName = callTool(client, "create_agent", Map.of("name", "   "));
+            assertTrue(isError(blankName));
+            assertTrue(textOf(blankName).contains("name"), textOf(blankName));
+
+            long suffix = System.currentTimeMillis();
+            Map<String, Object> args = new LinkedHashMap<>();
+            args.put("name", "MCP创建助理" + suffix);
+            args.put("description", "由 MCP 创建的测试助理");
+            args.put("examples", List.of("示例问题一", "示例问题二"));
+            args.put("datasetIds", List.of(1));
+            args.put("chatAppConfig",
+                    Map.of("MEMORY_REVIEW", Map.of("prompt", "检查回答质量", "enable", false)));
+            args.put("admins", List.of("tom"));
+            args.put("viewers", List.of("alice"));
+            args.put("adminOrgs", List.of("org1"));
+            args.put("viewOrgs", List.of("org2"));
+            args.put("isOpen", 1);
+            args.put("enableSearch", 0);
+            args.put("enableFeedback", 1);
+            Map<String, Object> created = createAgentViaMcp(client, args);
+            assertNotNull(created.get("id"));
+            assertEquals("MCP创建助理" + suffix, created.get("name"));
+            assertEquals("由 MCP 创建的测试助理", created.get("description"));
+            assertEquals(List.of("示例问题一", "示例问题二"), created.get("examples"));
+            assertEquals(List.of(1L), longIds(created.get("dataSetIds")));
+            assertEquals(List.of("tom"), created.get("admins"));
+            assertEquals(List.of("alice"), created.get("viewers"));
+            assertEquals(List.of("org1"), created.get("adminOrgs"));
+            assertEquals(List.of("org2"), created.get("viewOrgs"));
+            assertEquals(1, ((Number) created.get("isOpen")).intValue());
+            assertEquals(0, ((Number) created.get("enableSearch")).intValue());
+            assertEquals(1, ((Number) created.get("enableFeedback")).intValue());
+            assertEquals(1, ((Number) created.get("status")).intValue());
+            Map<String, Object> chatAppConfig = (Map<String, Object>) created.get("chatAppConfig");
+            Map<String, Object> reviewApp =
+                    (Map<String, Object>) chatAppConfig.get("MEMORY_REVIEW");
+            assertEquals("检查回答质量", reviewApp.get("prompt"));
+            assertEquals(Boolean.FALSE, reviewApp.get("enable"));
+
+            // MCP 创建的助理在网页端 REST 列表可见（与 REST 共同一份真相）
+            Map<String, Object> webAgent = webAgent(((Number) created.get("id")).intValue());
+            assertEquals("MCP创建助理" + suffix, webAgent.get("name"));
+            assertEquals("由 MCP 创建的测试助理", webAgent.get("description"));
+            assertEquals("admin", webAgent.get("createdBy"));
+            assertEquals(List.of("tom"), webAgent.get("admins"));
+            assertEquals(List.of(1L), longIds(webAgent.get("dataSetIds")));
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testUpdateAgentMergesFields() throws Exception {
+        long suffix = System.currentTimeMillis();
+        String token = createToken("agent-update-token",
+                Collections.singletonList(demoMetadata().getDatabaseId()));
+        try (McpSyncClient client = streamableClient(token)) {
+            client.initialize();
+
+            Map<String, Object> created = createAgentViaMcp(client,
+                    Map.of("name", "MCP合并助理" + suffix, "description", "初始描述", "datasetIds",
+                            List.of(1), "admins", List.of("tom"), "examples", List.of("初始示例")));
+            Integer agentId = ((Number) created.get("id")).intValue();
+
+            // 只改名：描述/绑定/管理员/示例保持原值
+            CallToolResult renamed = callTool(client, "update_agent",
+                    Map.of("agentId", agentId, "name", "MCP合并助理改名" + suffix));
+            assertFalse(isError(renamed), textOf(renamed));
+            Map<String, Object> renamedAgent = parseObject(textOf(renamed));
+            assertEquals("MCP合并助理改名" + suffix, renamedAgent.get("name"));
+            assertEquals("初始描述", renamedAgent.get("description"));
+            assertEquals(List.of(1L), longIds(renamedAgent.get("dataSetIds")));
+            assertEquals(List.of("tom"), renamedAgent.get("admins"));
+            assertEquals(List.of("初始示例"), renamedAgent.get("examples"));
+
+            // 只改描述：名称保持
+            CallToolResult described = callTool(client, "update_agent",
+                    Map.of("agentId", agentId, "description", "更新后的描述"));
+            assertFalse(isError(described), textOf(described));
+            Map<String, Object> describedAgent = parseObject(textOf(described));
+            assertEquals("MCP合并助理改名" + suffix, describedAgent.get("name"));
+            assertEquals("更新后的描述", describedAgent.get("description"));
+
+            CallToolResult unknown =
+                    callTool(client, "update_agent", Map.of("agentId", 99999999, "name", "不存在"));
+            assertTrue(isError(unknown));
+            assertTrue(textOf(unknown).contains("不存在"), textOf(unknown));
+
+            // REST 读回合并结果
+            Map<String, Object> webAgent = webAgent(agentId);
+            assertEquals("MCP合并助理改名" + suffix, webAgent.get("name"));
+            assertEquals("更新后的描述", webAgent.get("description"));
+            assertEquals("admin", webAgent.get("updatedBy"));
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testUpdateAgentStatusAndBindDatasets() throws Exception {
+        long suffix = System.currentTimeMillis();
+        String token = createToken("agent-status-token",
+                Collections.singletonList(demoMetadata().getDatabaseId()));
+        try (McpSyncClient client = streamableClient(token)) {
+            client.initialize();
+            Map<String, Object> created = createAgentViaMcp(client,
+                    Map.of("name", "MCP状态助理" + suffix, "datasetIds", List.of(1)));
+            Integer agentId = ((Number) created.get("id")).intValue();
+            assertEquals(1, ((Number) created.get("status")).intValue());
+
+            // 下线 / 上线
+            CallToolResult offline = callTool(client, "update_agent_status",
+                    Map.of("agentId", agentId, "status", 0));
+            assertFalse(isError(offline), textOf(offline));
+            assertEquals(0, ((Number) parseObject(textOf(offline)).get("status")).intValue());
+            CallToolResult online = callTool(client, "update_agent_status",
+                    Map.of("agentId", agentId, "status", 1));
+            assertFalse(isError(online), textOf(online));
+            assertEquals(1, ((Number) parseObject(textOf(online)).get("status")).intValue());
+
+            // 非法 status / 缺 status / 未知 agentId
+            CallToolResult badStatus = callTool(client, "update_agent_status",
+                    Map.of("agentId", agentId, "status", 2));
+            assertTrue(isError(badStatus));
+            assertTrue(textOf(badStatus).contains("status"), textOf(badStatus));
+            CallToolResult missingStatus =
+                    callTool(client, "update_agent_status", Map.of("agentId", agentId));
+            assertTrue(isError(missingStatus));
+            assertTrue(textOf(missingStatus).contains("status"), textOf(missingStatus));
+            CallToolResult unknownStatus = callTool(client, "update_agent_status",
+                    Map.of("agentId", 99999999, "status", 1));
+            assertTrue(isError(unknownStatus));
+            assertTrue(textOf(unknownStatus).contains("不存在"), textOf(unknownStatus));
+
+            // bind：改绑 + list 回读
+            CallToolResult bound = callTool(client, "bind_agent_datasets",
+                    Map.of("agentId", agentId, "datasetIds", List.of(2, 3)));
+            assertFalse(isError(bound), textOf(bound));
+            assertEquals(List.of(2L, 3L), longIds(parseObject(textOf(bound)).get("dataSetIds")));
+            CallToolResult listed =
+                    callTool(client, "list_agents", Map.of("keyword", "MCP状态助理" + suffix));
+            assertFalse(isError(listed), textOf(listed));
+            List<Map<String, Object>> listedAgents = parseList(textOf(listed));
+            assertEquals(1, listedAgents.size());
+            assertEquals(List.of(2L, 3L), longIds(listedAgents.get(0).get("dataSetIds")));
+
+            // 空数组解绑
+            CallToolResult unbound = callTool(client, "bind_agent_datasets",
+                    Map.of("agentId", agentId, "datasetIds", List.of()));
+            assertFalse(isError(unbound), textOf(unbound));
+            assertTrue(longIds(parseObject(textOf(unbound)).get("dataSetIds")).isEmpty());
+
+            // 缺 datasetIds / 未知 agentId
+            CallToolResult missingIds =
+                    callTool(client, "bind_agent_datasets", Map.of("agentId", agentId));
+            assertTrue(isError(missingIds));
+            assertTrue(textOf(missingIds).contains("datasetIds"), textOf(missingIds));
+            CallToolResult unknownBind = callTool(client, "bind_agent_datasets",
+                    Map.of("agentId", 99999999, "datasetIds", List.of(1)));
+            assertTrue(isError(unknownBind));
+            assertTrue(textOf(unknownBind).contains("不存在"), textOf(unknownBind));
+
+            // REST 读回绑定（解绑后为空）
+            Map<String, Object> webAgent = webAgent(agentId);
+            assertTrue(longIds(webAgent.get("dataSetIds")).isEmpty());
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testDeleteAgentRemovesAgent() throws Exception {
+        long suffix = System.currentTimeMillis();
+        String token = createToken("agent-delete-token",
+                Collections.singletonList(demoMetadata().getDatabaseId()));
+        try (McpSyncClient client = streamableClient(token)) {
+            client.initialize();
+            Map<String, Object> created =
+                    createAgentViaMcp(client, Map.of("name", "MCP删除助理" + suffix));
+            Integer agentId = ((Number) created.get("id")).intValue();
+            assertNotNull(webAgent(agentId));
+
+            CallToolResult deleted = callTool(client, "delete_agent", Map.of("agentId", agentId));
+            assertFalse(isError(deleted), textOf(deleted));
+
+            // REST 列表不再可见
+            Map<String, Object> listResp = apiGet("/api/chat/agent/getAgentList");
+            assertEquals(200, listResp.get("code"), String.valueOf(listResp.get("msg")));
+            List<Map<String, Object>> agents = (List<Map<String, Object>>) listResp.get("data");
+            assertTrue(agents.stream()
+                    .noneMatch(agent -> ((Number) agent.get("id")).intValue() == agentId));
+
+            CallToolResult unknown = callTool(client, "delete_agent", Map.of("agentId", 99999999));
+            assertTrue(isError(unknown));
+            assertTrue(textOf(unknown).contains("不存在"), textOf(unknown));
+        }
+    }
+
+    @Test
     public void testMcpEndpointsRequireActiveToken() throws Exception {
         String token = createToken("auth-test-token",
                 Collections.singletonList(demoMetadata().getDatabaseId()));
@@ -687,6 +973,7 @@ public class McpServerTest extends BaseApplication {
         List<String> datasourceIdsByTransport = new ArrayList<>();
         List<String> metadataByTransport = new ArrayList<>();
         List<String> domainsByTransport = new ArrayList<>();
+        List<String> agentsByTransport = new ArrayList<>();
 
         for (McpSyncClient client : new McpSyncClient[] {streamableClient(token),
                         sseClient(token)}) {
@@ -725,12 +1012,19 @@ public class McpServerTest extends BaseApplication {
                 assertFalse(isError(domainResult), textOf(domainResult));
                 assertFalse(parseList(textOf(domainResult)).isEmpty());
                 domainsByTransport.add(textOf(domainResult));
+
+                // 助理管理组同样在两种传输上可用且返回一致
+                CallToolResult agentResult = callTool(client, "list_agents", Map.of());
+                assertFalse(isError(agentResult), textOf(agentResult));
+                assertFalse(parseList(textOf(agentResult)).isEmpty());
+                agentsByTransport.add(textOf(agentResult));
             }
         }
         assertEquals(toolNamesByTransport.get(0), toolNamesByTransport.get(1));
         assertEquals(datasourceIdsByTransport.get(0), datasourceIdsByTransport.get(1));
         assertEquals(metadataByTransport.get(0), metadataByTransport.get(1));
         assertEquals(domainsByTransport.get(0), domainsByTransport.get(1));
+        assertEquals(agentsByTransport.get(0), agentsByTransport.get(1));
 
         // create_domain / update_domain 在两种传输上都可用
         long suffix = System.currentTimeMillis();
@@ -747,6 +1041,18 @@ public class McpServerTest extends BaseApplication {
                 assertFalse(isError(updatedDomain), textOf(updatedDomain));
                 assertEquals("由传输 " + index + " 更新",
                         parseObject(textOf(updatedDomain)).get("description"));
+
+                // 助理管理组写工具同样在两种传输上可用（创建→下线→删除）
+                Map<String, Object> createdAgent = createAgentViaMcp(client,
+                        Map.of("name", "MCP传输助理" + suffix + index, "datasetIds", List.of(1)));
+                CallToolResult offlineResult = callTool(client, "update_agent_status",
+                        Map.of("agentId", createdAgent.get("id"), "status", 0));
+                assertFalse(isError(offlineResult), textOf(offlineResult));
+                assertEquals(0,
+                        ((Number) parseObject(textOf(offlineResult)).get("status")).intValue());
+                CallToolResult deletedAgent =
+                        callTool(client, "delete_agent", Map.of("agentId", createdAgent.get("id")));
+                assertFalse(isError(deletedAgent), textOf(deletedAgent));
             }
         }
     }
@@ -1609,7 +1915,6 @@ public class McpServerTest extends BaseApplication {
                 "库列表不应包含系统 schema: " + dbs);
         assertTrue(dbs.stream().anyMatch(db -> "PUBLIC".equalsIgnoreCase(db)),
                 "业务 schema 应保留: " + dbs);
-        assertTrue(dbs.stream().anyMatch(db -> "semantic".equalsIgnoreCase(db)),
-                "业务库应保留: " + dbs);
+        assertTrue(dbs.stream().anyMatch(db -> "semantic".equalsIgnoreCase(db)), "业务库应保留: " + dbs);
     }
 }
