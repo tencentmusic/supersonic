@@ -3,6 +3,7 @@ package com.tencent.supersonic.headless.server.mcp;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tencent.supersonic.common.pojo.User;
+import com.tencent.supersonic.common.pojo.enums.FilterOperatorEnum;
 import com.tencent.supersonic.common.pojo.enums.StatusEnum;
 import com.tencent.supersonic.common.pojo.exception.InvalidArgumentException;
 import com.tencent.supersonic.common.pojo.exception.InvalidPermissionException;
@@ -56,6 +57,14 @@ public class McpToolExecutor {
 
     private static final Set<String> METADATA_ENTITIES =
             Set.of("MODEL", "METRIC", "DIMENSION", "MODEL_RELA");
+
+    /** issue #23：join_type 简写到权威取值的归一映射。 */
+    private static final Map<String, String> JOIN_TYPE_ALIASES =
+            Map.of("left", "left join", "inner", "inner join", "right", "right join");
+
+    /** issue #23：join_type 权威取值（与 demo 关系行一致），白名单之外明确报错。 */
+    private static final Set<String> CANONICAL_JOIN_TYPES =
+            Set.of("left join", "inner join", "right join");
 
     /** issue #32：create_model 对未同步表报错时追加 sync_table_schemas 指引。 */
     private static final String TABLE_SYNC_HINT =
@@ -397,9 +406,15 @@ public class McpToolExecutor {
         Map<String, Object> payload = mapValue(args, "payload");
         DatasourceMetadataResp metadata =
                 datasourceMetadataService.getMetadata(databaseId, mcpUser(context));
-        resolveModelId(payload.get("fromModelId"), payload.get("fromModelName"), metadata,
-                "fromModel");
-        resolveModelId(payload.get("toModelId"), payload.get("toModelName"), metadata, "toModel");
+        Long fromModelId = resolveModelId(payload.get("fromModelId"), payload.get("fromModelName"),
+                metadata, "fromModel");
+        Long toModelId = resolveModelId(payload.get("toModelId"), payload.get("toModelName"),
+                metadata, "toModel");
+        requireRelationModelsExist(metadata, fromModelId, toModelId);
+        // 名称解析出的模型 id 回写 payload，下游 toModelRela 才能拿到左右模型
+        payload.put("fromModelId", fromModelId);
+        payload.put("toModelId", toModelId);
+        normalizeRelationPayload(payload, metadata, fromModelId, toModelId, true);
         return datasourceMetadataService.createRelation(databaseId, payload, mcpUser(context));
     }
 
@@ -409,8 +424,144 @@ public class McpToolExecutor {
         Long relationId = requireNonNull(longValue(payload.get("id")), "缺少参数 id");
         DatasourceMetadataResp metadata =
                 datasourceMetadataService.getMetadata(databaseId, mcpUser(context));
-        findRelation(metadata, relationId);
+        DatasourceRelationMetadata existing = findRelation(metadata, relationId);
+        Long fromModelId =
+                payload.get("fromModelId") == null && payload.get("fromModelName") == null
+                        ? existing.getFromModelId()
+                        : resolveModelId(payload.get("fromModelId"), payload.get("fromModelName"),
+                                metadata, "fromModel");
+        Long toModelId = payload.get("toModelId") == null && payload.get("toModelName") == null
+                ? existing.getToModelId()
+                : resolveModelId(payload.get("toModelId"), payload.get("toModelName"), metadata,
+                        "toModel");
+        normalizeRelationPayload(payload, metadata, fromModelId, toModelId, false);
         return datasourceMetadataService.updateRelation(databaseId, payload, mcpUser(context));
+    }
+
+    /**
+     * issue #23：落库前校验并规范化关系形状——joinType 归一到 left join/inner join/right join， joinConditions 每项补齐
+     * operator（缺省 =）并校验字段非空、字段存在于对应模型。 不规范化时缺 operator 的条件在语义图读取阶段被丢弃，JOIN 退化成笛卡尔积。
+     */
+    private void normalizeRelationPayload(Map<String, Object> payload,
+            DatasourceMetadataResp metadata, Long fromModelId, Long toModelId, boolean creating) {
+        normalizeJoinType(payload, creating);
+        normalizeJoinConditions(payload, metadata, fromModelId, toModelId, creating);
+    }
+
+    private void normalizeJoinType(Map<String, Object> payload, boolean creating) {
+        Object raw = payload.get("joinType");
+        if (raw == null) {
+            raw = payload.get("join_type");
+        }
+        if (raw == null || StringUtils.isBlank(String.valueOf(raw))) {
+            if (creating) {
+                throw new InvalidArgumentException(
+                        "payload 缺少 joinType（连接类型），取值: left join/inner join/right join");
+            }
+            return; // update 未传 joinType 时保持原值
+        }
+        String normalized =
+                String.valueOf(raw).trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+        String canonical = JOIN_TYPE_ALIASES.getOrDefault(normalized, normalized);
+        if (!CANONICAL_JOIN_TYPES.contains(canonical)) {
+            throw new InvalidArgumentException("joinType 非法: " + raw
+                    + "，仅支持 left join/inner join/right join（简写 left/inner/right 自动归一）");
+        }
+        payload.put("joinType", canonical);
+        payload.remove("join_type");
+    }
+
+    private void normalizeJoinConditions(Map<String, Object> payload,
+            DatasourceMetadataResp metadata, Long fromModelId, Long toModelId, boolean creating) {
+        Object raw = payload.get("joinConditions");
+        if (raw == null) {
+            if (creating) {
+                throw new InvalidArgumentException("payload 缺少 joinConditions（关联条件）");
+            }
+            return; // update 未传 joinConditions 时保持原值
+        }
+        if (!(raw instanceof List<?> list)) {
+            throw new InvalidArgumentException("joinConditions 必须为 JSON 数组");
+        }
+        if (creating && list.isEmpty()) {
+            throw new InvalidArgumentException("joinConditions 不能为空数组（至少一条关联条件）");
+        }
+        List<Map<String, Object>> normalized = new ArrayList<>();
+        for (int i = 0; i < list.size(); i++) {
+            Object item = list.get(i);
+            if (!(item instanceof Map<?, ?> map)) {
+                throw new InvalidArgumentException(
+                        "joinConditions[" + i + "] 必须为 JSON 对象: " + item);
+            }
+            Map<String, Object> condition = new LinkedHashMap<>();
+            map.forEach((key, value) -> condition.put(String.valueOf(key), value));
+            String leftField = stringValue(condition.get("leftField"));
+            if (StringUtils.isBlank(leftField)) {
+                throw new InvalidArgumentException("joinConditions[" + i + "].leftField 不能为空");
+            }
+            String rightField = stringValue(condition.get("rightField"));
+            if (StringUtils.isBlank(rightField)) {
+                throw new InvalidArgumentException("joinConditions[" + i + "].rightField 不能为空");
+            }
+            leftField = leftField.trim();
+            rightField = rightField.trim();
+            condition.put("leftField", leftField);
+            condition.put("rightField", rightField);
+            // 缺省补 "="；落库写成 fastjson 能读回的枚举名（"=" 会被 fastjson 解析成 null，
+            // 语义图读取时该条件被 FilterOperatorEnum.isValueCompare 丢弃，JOIN 丢 ON）
+            String operatorText = stringValue(condition.get("operator"));
+            FilterOperatorEnum resolved =
+                    StringUtils.isBlank(operatorText) ? FilterOperatorEnum.EQUALS
+                            : FilterOperatorEnum.getSqlOperator(operatorText.trim());
+            if (resolved == null) {
+                throw new InvalidArgumentException("joinConditions[" + i + "].operator 非法: "
+                        + operatorText + "，可用 =/!=/>/>=/</<= 或 EQUALS/GREATER_THAN 等枚举名");
+            }
+            condition.put("operator", resolved.name());
+            requireConditionFieldInModel(metadata, fromModelId, leftField, "leftField");
+            requireConditionFieldInModel(metadata, toModelId, rightField, "rightField");
+            normalized.add(condition);
+        }
+        payload.put("joinConditions", normalized);
+    }
+
+    /** 校验关联字段确实存在于对应模型（模型字段清单缺失时跳过，避免误伤）。 */
+    private void requireConditionFieldInModel(DatasourceMetadataResp metadata, Long modelId,
+            String field, String label) {
+        DatasourceModelMetadata model = findModel(metadata, modelId);
+        if (model == null || CollectionUtils.isEmpty(model.getFields())) {
+            return;
+        }
+        boolean exists = model.getFields().stream().filter(Objects::nonNull)
+                .anyMatch(candidate -> field.equalsIgnoreCase(candidate.trim()));
+        if (!exists) {
+            throw new InvalidArgumentException(String.format(
+                    "关联字段 %s 不存在于模型 %s 的字段中（joinConditions.%s），请确认字段名或先补充模型字段", field,
+                    StringUtils.defaultIfBlank(model.getName(), String.valueOf(modelId)), label));
+        }
+    }
+
+    /** issue #23 可选加固：from/to 模型必须存在且属于当前数据源。 */
+    private void requireRelationModelsExist(DatasourceMetadataResp metadata, Long fromModelId,
+            Long toModelId) {
+        if (findModel(metadata, fromModelId) == null) {
+            throw new InvalidArgumentException("fromModel 模型不存在或不属于该数据源: " + fromModelId);
+        }
+        if (findModel(metadata, toModelId) == null) {
+            throw new InvalidArgumentException("toModel 模型不存在或不属于该数据源: " + toModelId);
+        }
+    }
+
+    private DatasourceModelMetadata findModel(DatasourceMetadataResp metadata, Long modelId) {
+        if (modelId == null || metadata == null || metadata.getModels() == null) {
+            return null;
+        }
+        for (DatasourceModelMetadata model : metadata.getModels()) {
+            if (Objects.equals(model.getId(), modelId)) {
+                return model;
+            }
+        }
+        return null;
     }
 
     private Object deleteModelRelation(Map<String, Object> args, McpTokenContext context) {

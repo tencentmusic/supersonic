@@ -162,11 +162,15 @@ public final class McpToolCatalog {
                         Map.of("type", "array", "items", Map.of("type", "integer")), "status",
                         STATUS_PROP), List.of("databaseId", "dimensionIds", "status"))));
         tools.add(new ToolDef("create_model_relation",
-                "创建模型关系：payload 包含 fromModelId/toModelId/joinType/joinConditions/domainId；也支持 fromModelName/toModelName",
+                "创建模型关系：payload 包含 fromModelId/toModelId（或 fromModelName/toModelName）、joinType、joinConditions、domainId；"
+                        + "joinType 权威取值 left join/inner join/right join（简写 left/inner/right 自动归一，其他值报错）；"
+                        + "joinConditions 每项为 {leftField, rightField, operator}，operator 缺省按 =（EQUALS）处理且字段必须存在于对应模型；"
+                        + "注意数据集内所有模型应至少被一条关系连通，孤立模型会导致语义图报 Graph must contain the sink vertex",
                 schema(mapOf("databaseId", DB_PROP, "payload", PAYLOAD_PROP),
                         List.of("databaseId", "payload"))));
         tools.add(new ToolDef("update_model_relation",
-                "更新模型关系：payload 包含 id 及需要修改的 joinType/joinConditions 等",
+                "更新模型关系：payload 包含 id 及需要修改的 joinType/joinConditions 等；joinType 仅接受 left join/inner join/right join（简写自动归一），"
+                        + "joinConditions 每项为 {leftField, rightField, operator}（缺 operator 补 =）",
                 schema(mapOf("databaseId", DB_PROP, "payload", PAYLOAD_PROP),
                         List.of("databaseId", "payload"))));
         tools.add(new ToolDef("delete_model_relation", "删除模型关系",
