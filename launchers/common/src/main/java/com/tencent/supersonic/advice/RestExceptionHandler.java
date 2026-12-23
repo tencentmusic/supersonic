@@ -11,10 +11,24 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @Slf4j
 @RestControllerAdvice
 public class RestExceptionHandler {
+
+    /**
+     * Missing static resources (Spring 6.1 raises this from the resource handlers, e.g. a stale
+     * {@code umi.*.js} chunk or a web UI route when the entry page itself is missing) must stay a
+     * real 404: the catch-all handler below would otherwise swallow them into a 200 response (issue
+     * #54).
+     */
+    @ExceptionHandler(NoResourceFoundException.class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    public ResultData<String> noResourceFound(NoResourceFoundException e) {
+        return ResultData.fail(ReturnCode.NOT_FOUND.getCode(),
+                "resource not found: " + e.getResourcePath());
+    }
 
     /** default global exception handler */
     @ExceptionHandler(Exception.class)
