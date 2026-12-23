@@ -32,6 +32,18 @@ class TimeGranularityCorrectorTest {
     }
 
     @Test
+    void testWrapDayGranularityOnH2() {
+        String sql = "SELECT 发生时间, COUNT(1) FROM t_1 " + "WHERE 发生时间 >= '2024-12-01' GROUP BY 发生时间";
+        SqlInfo sqlInfo = doCorrect("H2", sql);
+
+        // H2 FORMATDATETIME needs a temporal value: date columns may be varchar, so the
+        // correction must cast before formatting (regression anchor for issue #39 E2E finding)
+        Assert.assertTrue(sqlInfo.getCorrectedS2SQL()
+                .contains("FORMATDATETIME(CAST(发生时间 AS TIMESTAMP), 'yyyy-MM-dd')"));
+        Assert.assertFalse(sqlInfo.getCorrectedS2SQL().contains("GROUP BY 发生时间"));
+    }
+
+    @Test
     void testWrapMonthGranularity() {
         String sql = "SELECT 发生时间, COUNT(1) FROM t_1 GROUP BY 发生时间";
         SqlInfo sqlInfo = doCorrect("MYSQL", sql, "yyyy-MM");

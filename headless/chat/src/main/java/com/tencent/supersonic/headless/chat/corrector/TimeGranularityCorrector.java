@@ -216,8 +216,11 @@ public class TimeGranularityCorrector extends BaseSemanticCorrector {
                 return String.format(month ? "to_char(%s, 'yyyy-mm')" : "to_char(%s, 'yyyy-mm-dd')",
                         column);
             case H2:
-                return String.format(month ? "FORMATDATETIME(%s, 'yyyy-MM')"
-                        : "FORMATDATETIME(%s, 'yyyy-MM-dd')", column);
+                // H2 (2.x) FORMATDATETIME only accepts a temporal value: date columns are often
+                // declared as varchar (demo schema does), so cast explicitly before formatting
+                // (issue #39 integration test caught the raw-column form failing on H2).
+                return String.format(month ? "FORMATDATETIME(CAST(%s AS TIMESTAMP), 'yyyy-MM')"
+                        : "FORMATDATETIME(CAST(%s AS TIMESTAMP), 'yyyy-MM-dd')", column);
             case PRESTO:
             case TRINO:
                 return String.format(
