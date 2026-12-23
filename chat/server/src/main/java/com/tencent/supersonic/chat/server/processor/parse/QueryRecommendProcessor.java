@@ -33,14 +33,13 @@ public class QueryRecommendProcessor implements ParseResultProcessor {
         CompletableFuture.runAsync(() -> doProcess(parseContext));
     }
 
+    /** 包内可见便于单测同步调用（process 是异步的，Mockito 的静态 mock 只对当前线程生效） */
     @SneakyThrows
-    private void doProcess(ParseContext parseContext) {
+    void doProcess(ParseContext parseContext) {
         Long queryId = parseContext.getResponse().getQueryId();
         List<SimilarQueryRecallResp> solvedQueries = getSimilarQueries(
                 parseContext.getRequest().getQueryText(), parseContext.getAgent().getId());
-        ChatQueryDO chatQueryDO = getChatQuery(queryId);
-        chatQueryDO.setSimilarQueries(JSONObject.toJSONString(solvedQueries));
-        updateChatQuery(chatQueryDO);
+        updateSimilarQueries(queryId, JSONObject.toJSONString(solvedQueries));
     }
 
     public List<SimilarQueryRecallResp> getSimilarQueries(String queryText, Integer agentId) {
@@ -53,15 +52,15 @@ public class QueryRecommendProcessor implements ParseResultProcessor {
                 .queryText(sqlExemplar.getQuestion()).build()).collect(Collectors.toList());
     }
 
-    private ChatQueryDO getChatQuery(Long queryId) {
-        ChatQueryRepository chatQueryRepository = ContextUtils.getBean(ChatQueryRepository.class);
-        return chatQueryRepository.getChatQueryDO(queryId);
-    }
-
-    private void updateChatQuery(ChatQueryDO chatQueryDO) {
+    /**
+     * 只更新 similar_queries 一列。本处理器异步执行，与解析终态落库（ChatManageService.updateParseResult）并发：
+     * 若整行回写，读到的是解析完成前的行（parse_state=PENDING），会把刚写入的 COMPLETED/FAILED 终态覆盖掉（issue #53）。
+     */
+    private void updateSimilarQueries(Long queryId, String similarQueries) {
         ChatQueryRepository chatQueryRepository = ContextUtils.getBean(ChatQueryRepository.class);
         UpdateWrapper<ChatQueryDO> updateWrapper = new UpdateWrapper<>();
-        updateWrapper.lambda().eq(ChatQueryDO::getQuestionId, chatQueryDO.getQuestionId());
-        chatQueryRepository.updateChatQuery(chatQueryDO, updateWrapper);
+        updateWrapper.lambda().eq(ChatQueryDO::getQuestionId, queryId)
+                .set(ChatQueryDO::getSimilarQueries, similarQueries);
+        chatQueryRepository.updateChatQuery(null, updateWrapper);
     }
 }

@@ -44,4 +44,10 @@ public class ChatQueryDO {
     private String similarQueries;
 
     private String parseTimeCost;
+
+    /** 解析终态（ParseResp.ParseState 名称）：PENDING 已创建未完成 / COMPLETED / FAILED */
+    private String parseState;
+
+    /** 解析失败原因，parse_state=FAILED 时写入（issue #53：LLM 超时等失败落真实原因） */
+    private String parseErrorMsg;
 }

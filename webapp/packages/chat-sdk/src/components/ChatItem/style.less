@@ -258,6 +258,9 @@
 
   &-content-container-failed {
     border-left: 1px solid transparent;
+    // 失败原因可能是多行长文案（如大模型超时原因），按原文折行展示 (issue #53)
+    white-space: pre-wrap;
+    word-break: break-word;
   }
 
   &-auth-tip {

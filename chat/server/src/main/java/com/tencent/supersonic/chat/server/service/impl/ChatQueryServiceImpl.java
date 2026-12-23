@@ -29,6 +29,7 @@ import com.tencent.supersonic.common.jsqlparser.SqlSelectHelper;
 import com.tencent.supersonic.common.pojo.User;
 import com.tencent.supersonic.common.pojo.enums.FilterOperatorEnum;
 import com.tencent.supersonic.common.util.DateUtils;
+import com.tencent.supersonic.common.util.ExceptionUtils;
 import com.tencent.supersonic.common.util.JsonUtil;
 import com.tencent.supersonic.headless.api.pojo.DataSetSchema;
 import com.tencent.supersonic.headless.api.pojo.SchemaElement;
@@ -38,6 +39,7 @@ import com.tencent.supersonic.headless.api.pojo.request.DimensionValueReq;
 import com.tencent.supersonic.headless.api.pojo.request.QueryFilter;
 import com.tencent.supersonic.headless.api.pojo.request.QueryNLReq;
 import com.tencent.supersonic.headless.api.pojo.request.SemanticQueryReq;
+import com.tencent.supersonic.headless.api.pojo.response.ParseResp;
 import com.tencent.supersonic.headless.api.pojo.response.QueryState;
 import com.tencent.supersonic.headless.api.pojo.response.SearchResult;
 import com.tencent.supersonic.headless.api.pojo.response.SemanticQueryResp;
@@ -115,26 +117,44 @@ public class ChatQueryServiceImpl implements ChatQueryService {
         }
 
         ParseContext parseContext = buildParseContext(chatParseReq, new ChatParseResp(queryId));
-        for (ChatQueryParser parser : chatQueryParsers) {
-            if (parser.accept(parseContext)) {
-                parser.parse(parseContext);
+        try {
+            for (ChatQueryParser parser : chatQueryParsers) {
+                if (parser.accept(parseContext)) {
+                    parser.parse(parseContext);
+                }
             }
+
+            for (ParseResultProcessor processor : parseResultProcessors) {
+                if (processor.accept(parseContext)) {
+                    processor.process(parseContext);
+                }
+            }
+        } catch (Exception e) {
+            // 解析链路（含大模型调用）抛出的任何未预期异常都要落 FAILED 终态并带真实原因，
+            // 而不是以 500 结束、前端拿不到失败态且库里不留痕（issue #53）
+            log.error("chat parse failed, queryId:{}, agentId:{}, queryText:{}", queryId,
+                    chatParseReq.getAgentId(), chatParseReq.getQueryText(), e);
+            ChatParseResp response = parseContext.getResponse();
+            response.getSelectedParses().clear();
+            response.setState(ParseResp.ParseState.FAILED);
+            response.setErrorMsg(String.format("解析过程发生异常：%s", describeException(e)));
         }
 
-        for (ParseResultProcessor processor : parseResultProcessors) {
-            if (processor.accept(parseContext)) {
-                processor.process(parseContext);
-            }
-        }
-
+        ChatParseResp response = parseContext.getResponse();
         if (!parseContext.needFeedback()) {
-            parseContext.getResponse().getParseTimeCost().setParseTime(System.currentTimeMillis()
-                    - parseContext.getResponse().getParseTimeCost().getParseStartTime());
-            chatManageService.batchAddParse(chatParseReq, parseContext.getResponse());
-            chatManageService.updateParseCostTime(parseContext.getResponse());
+            response.getParseTimeCost().setParseTime(
+                    System.currentTimeMillis() - response.getParseTimeCost().getParseStartTime());
+            chatManageService.batchAddParse(chatParseReq, response);
         }
+        // 解析终态落库：FAILED 时带真实原因（含大模型超时），供历史记录展示与排查（issue #53）
+        chatManageService.updateParseResult(response);
 
-        return parseContext.getResponse();
+        return response;
+    }
+
+    private static String describeException(Exception e) {
+        // 优先展示超时帧（真实原因），而不是被链尾的 SocketException 等掩盖
+        return ExceptionUtils.describeFrame(ExceptionUtils.mostRelevantCause(e));
     }
 
     @Override

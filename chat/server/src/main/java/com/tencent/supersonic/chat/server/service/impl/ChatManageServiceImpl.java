@@ -21,7 +21,9 @@ import com.tencent.supersonic.chat.server.service.MemoryService;
 import com.tencent.supersonic.common.pojo.User;
 import com.tencent.supersonic.common.util.JsonUtil;
 import com.tencent.supersonic.headless.api.pojo.SemanticParseInfo;
+import com.tencent.supersonic.headless.api.pojo.response.ParseResp;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
@@ -34,6 +36,9 @@ import java.util.stream.Collectors;
 @Slf4j
 @Service
 public class ChatManageServiceImpl implements ChatManageService {
+
+    /** 与 s2_chat_query.parse_error_msg varchar(2000) 对齐 */
+    private static final int PARSE_ERROR_MSG_MAX_LENGTH = 2000;
 
     @Autowired
     private ChatRepository chatRepository;
@@ -218,9 +223,25 @@ public class ChatManageServiceImpl implements ChatManageService {
     }
 
     @Override
-    public void updateParseCostTime(ChatParseResp chatParseResp) {
+    public void updateParseResult(ChatParseResp chatParseResp) {
+        if (Objects.isNull(chatParseResp.getQueryId())) {
+            log.warn("chat query id is null, skip persisting parse result");
+            return;
+        }
         ChatQueryDO chatQueryDO = chatQueryRepository.getChatQueryDO(chatParseResp.getQueryId());
+        if (Objects.isNull(chatQueryDO)) {
+            log.warn("chat query not found, skip persisting parse result, queryId:{}",
+                    chatParseResp.getQueryId());
+            return;
+        }
         chatQueryDO.setParseTimeCost(JsonUtil.toString(chatParseResp.getParseTimeCost()));
+        chatQueryDO.setParseState(
+                chatParseResp.getState() == null ? null : chatParseResp.getState().name());
+        // 只在 FAILED 时保留失败原因，成功/等待用户选择时不携带报错文案（列长 varchar(2000)，超长截断）
+        chatQueryDO.setParseErrorMsg(ParseResp.ParseState.FAILED.equals(chatParseResp.getState())
+                ? StringUtils.abbreviate(StringUtils.defaultString(chatParseResp.getErrorMsg()),
+                        PARSE_ERROR_MSG_MAX_LENGTH)
+                : null);
         updateQuery(chatQueryDO);
     }
 

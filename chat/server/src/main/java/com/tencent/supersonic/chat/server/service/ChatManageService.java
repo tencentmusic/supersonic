@@ -47,11 +47,16 @@ public interface ChatManageService {
 
     void deleteQuery(Long queryId);
 
-    void updateParseCostTime(ChatParseResp chatParseResp);
-
     List<ChatParseDO> batchAddParse(ChatParseReq chatParseReq, ChatParseResp chatParseResp);
 
     SemanticParseInfo getParseInfo(Long questionId, int parseId);
 
     List<SemanticParseInfo> getParseInfos(Long questionId);
+
+    /**
+     * 把本次解析的终态落库到 s2_chat_query：parse_time_cost、parse_state（COMPLETED/FAILED）与
+     * parse_error_msg（FAILED 时的真实原因，issue #53）。 历史记录与排查据此能看出「这一问到底解析成功还是失败、为什么」，而不是只剩
+     * query_result="{}"。
+     */
+    void updateParseResult(ChatParseResp chatParseResp);
 }

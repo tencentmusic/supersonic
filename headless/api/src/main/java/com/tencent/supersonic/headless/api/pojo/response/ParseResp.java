@@ -14,11 +14,21 @@ public class ParseResp implements Serializable {
     private final String queryText;
     private ParseState state = ParseState.PENDING;
     private String errorMsg;
+    /** 失败原因类别，仅 state=FAILED 时有值；null 表示非大模型调用层面的失败 */
+    private ErrorType errorType;
     private List<SemanticParseInfo> selectedParses = Lists.newArrayList();
     private ParseTimeCostResp parseTimeCost = new ParseTimeCostResp();
 
     public enum ParseState {
         COMPLETED, PENDING, FAILED
+    }
+
+    /**
+     * 解析失败的原因类别。 LLM_CALL_FAILED 表示大模型调用本身异常（超时、网络、鉴权等），此时再换提示词重试或再用大模型改写报错都没有意义， 上层据此跳过
+     * MapModeEnum.ALL 二轮解析与异常提示改写。
+     */
+    public enum ErrorType {
+        LLM_CALL_FAILED
     }
 
     public ParseResp(String queryText) {

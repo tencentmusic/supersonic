@@ -125,7 +125,10 @@ CREATE TABLE IF NOT EXISTS s2_chat_query (
     score integer DEFAULT 0,
     feedback varchar(1024) DEFAULT '',
     similar_queries varchar(1024) DEFAULT '',
-    parse_time_cost varchar(1024) DEFAULT ''
+    parse_time_cost varchar(1024) DEFAULT '',
+    -- 解析终态（PENDING/COMPLETED/FAILED）与失败原因，见 sql-update-postgres.sql 20261223（issue #53）
+    parse_state varchar(20) DEFAULT NULL,
+    parse_error_msg varchar(2000) DEFAULT NULL
 );
 
 CREATE TABLE IF NOT EXISTS s2_chat_statistics (

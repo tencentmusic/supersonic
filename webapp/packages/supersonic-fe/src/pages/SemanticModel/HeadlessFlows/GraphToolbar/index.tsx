@@ -1,34 +1,34 @@
-import React from 'react'
-import {} from 'antd'
-import { PlusCircleOutlined, DeleteOutlined, LinkOutlined } from '@ant-design/icons'
-import { MODELS, useXFlowApp } from '@antv/xflow'
-import './index.less'
+import React from 'react';
+import {} from 'antd';
+import { PlusCircleOutlined, DeleteOutlined, LinkOutlined } from '@ant-design/icons';
+import { MODELS, useXFlowApp } from '@antv/xflow';
+import './index.less';
 
 interface Props {
-  onAddNodeClick: () => void
-  onDeleteNodeClick: () => void
-  onConnectEdgeClick: () => void
+  onAddNodeClick: () => void;
+  onDeleteNodeClick: () => void;
+  onConnectEdgeClick: () => void;
 }
 
 const GraphToolbar = (props: Props) => {
-  const { onAddNodeClick, onDeleteNodeClick, onConnectEdgeClick } = props
-  const [selectedNodes, setSelectedNodes] = React.useState([])
+  const { onAddNodeClick, onDeleteNodeClick, onConnectEdgeClick } = props;
+  const [selectedNodes, setSelectedNodes] = React.useState([]);
   // react-hooks/rules-of-hooks：hook 只能在组件顶层调用；原先在下面的普通函数里调用，渲染期调用顺序等价
-  const appRef = useXFlowApp()
+  const appRef = useXFlowApp();
 
   /** 监听画布中选中的节点 */
   const watchModelService = async () => {
-    const modelService = appRef && appRef?.modelService
+    const modelService = appRef && appRef?.modelService;
     if (modelService) {
-      const model = await MODELS.SELECTED_NODES.getModel(modelService)
+      const model = await MODELS.SELECTED_NODES.getModel(modelService);
       model.watch(async () => {
-        const nodes = await MODELS.SELECTED_NODES.useValue(modelService)
-        setSelectedNodes(nodes)
-      })
+        const nodes = await MODELS.SELECTED_NODES.useValue(modelService);
+        setSelectedNodes(nodes);
+      });
     }
-  }
+  };
 
-  watchModelService()
+  watchModelService();
 
   return (
     <div className="xflow-er-solution-toolbar">
@@ -48,7 +48,7 @@ const GraphToolbar = (props: Props) => {
         <DeleteOutlined />
       </div>
     </div>
-  )
-}
+  );
+};
 
-export default GraphToolbar
+export default GraphToolbar;

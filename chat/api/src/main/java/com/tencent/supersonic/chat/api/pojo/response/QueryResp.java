@@ -21,4 +21,7 @@ public class QueryResp {
     private List<SemanticParseInfo> parseInfos;
     private List<SimilarQueryRecallResp> similarQueries;
     private ParseTimeCostResp parseTimeCost = new ParseTimeCostResp();
+    /** 解析终态 COMPLETED / FAILED / PENDING（历史记录用，FAILED 时配合 parseErrorMsg 展示失败原因） */
+    private String parseState;
+    private String parseErrorMsg;
 }

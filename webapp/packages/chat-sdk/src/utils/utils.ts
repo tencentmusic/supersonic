@@ -1,4 +1,4 @@
-import { NumericUnit } from '../common/constants';
+import { NumericUnit, PARSE_REQUEST_FAILED_TIP, PARSE_TIMEOUT_TIP } from '../common/constants';
 import { isString } from 'lodash';
 import { ColumnType } from '../common/type';
 
@@ -299,4 +299,25 @@ export function exportCsvFile(data: any[]) {
   a.click();
   a.remove();
   window.URL.revokeObjectURL(url); // 释放Blob URL
+}
+
+/**
+ * 解析请求（chatParse）失败时给用户看的提示文案（issue #53）。
+ *
+ * chatParse 走 axios 实例（超时 REQUEST_TIMEOUT_MS）：超时（ECONNABORTED）、HTTP 4xx/5xx、网络错误
+ * 都会让 promise reject。返回值用于 ParseTip 的失败态文案，而不是让页面永久停在「意图解析中」。
+ */
+export function parseRequestErrorTip(error: any): string {
+  const message = String(error?.message ?? '');
+  if (error?.code === 'ECONNABORTED' || /timeout of \d+ms|timed? ?out/i.test(message)) {
+    return PARSE_TIMEOUT_TIP;
+  }
+  const status = error?.response?.status;
+  if (status) {
+    return `${PARSE_REQUEST_FAILED_TIP}（HTTP ${status}）`;
+  }
+  if (message && !/network error/i.test(message)) {
+    return `${PARSE_REQUEST_FAILED_TIP}：${message}`;
+  }
+  return PARSE_REQUEST_FAILED_TIP;
 }

@@ -25,6 +25,7 @@ import java.util.Objects;
  **/
 public class ErrorMsgRewriteProcessor implements ParseResultProcessor {
 
+    private static final Logger log = LoggerFactory.getLogger(ErrorMsgRewriteProcessor.class);
     private static final Logger keyPipelineLog = LoggerFactory.getLogger("keyPipeline");
 
     public static final String APP_KEY = "REWRITE_ERROR_MESSAGE";
@@ -47,7 +48,11 @@ public class ErrorMsgRewriteProcessor implements ParseResultProcessor {
     @Override
     public boolean accept(ParseContext parseContext) {
         ChatApp chatApp = parseContext.getAgent().getChatAppConfig().get(APP_KEY);
+        // 大模型调用本身失败（超时/网络/鉴权）时不再用大模型改写报错：原因已经是可直接展示的文案，
+        // 且同一模型大概率仍超时，只会把失败拖长一轮 timeOut × maxRetries（issue #53）
         return StringUtils.isNotBlank(parseContext.getResponse().getErrorMsg())
+                && !ParseResp.ErrorType.LLM_CALL_FAILED
+                        .equals(parseContext.getResponse().getErrorType())
                 && Objects.nonNull(chatApp) && chatApp.isEnable();
     }
 
@@ -71,14 +76,19 @@ public class ErrorMsgRewriteProcessor implements ParseResultProcessor {
         variables.put("examples", exampleStr);
 
         Prompt prompt = PromptTemplate.from(chatApp.getPrompt()).apply(variables);
-        ChatLanguageModel chatLanguageModel =
-                ModelProvider.getChatModel(ModelConfigHelper.getChatModelConfig(chatApp));
-        Response<AiMessage> response = chatLanguageModel.generate(prompt.toUserMessage());
-        String rewrittenMsg = response.content().text();
-        parseContext.getResponse().setErrorMsg(rewrittenMsg);
+        try {
+            ChatLanguageModel chatLanguageModel =
+                    ModelProvider.getChatModel(ModelConfigHelper.getChatModelConfig(chatApp));
+            Response<AiMessage> response = chatLanguageModel.generate(prompt.toUserMessage());
+            String rewrittenMsg = response.content().text();
+            parseContext.getResponse().setErrorMsg(rewrittenMsg);
+            keyPipelineLog.info("ErrorMessageProcessor modelReq:\n{} \nmodelResp:\n{}",
+                    prompt.text(), rewrittenMsg);
+        } catch (Exception e) {
+            // 改写失败（含改写模型超时）不能让整个解析以 500 收场且不落终态：保留原始报错文案（issue #53）
+            log.warn("rewrite error message failed, keep original error message", e);
+        }
         parseContext.getResponse().setState(ParseResp.ParseState.FAILED);
-        keyPipelineLog.info("ErrorMessageProcessor modelReq:\n{} \nmodelResp:\n{}", prompt.text(),
-                rewrittenMsg);
     }
 
 }

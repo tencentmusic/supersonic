@@ -14,11 +14,10 @@ export type CreateFormProps = {
   controlMapService: any;
   formSchemaService: any;
   formValueUpdateService: any;
-  selectDomainId:number
+  selectDomainId: number;
 };
 
 const XflowJsonSchemaFormDrawerForm: React.FC<CreateFormProps> = (props) => {
-
   const [visible, setVisible] = useState(false);
   const [createModalVisible, setCreateModalVisible] = useState<boolean>(false);
   const [dataSourceItem, setDataSourceItem] = useState<any>();
@@ -169,4 +168,4 @@ const XflowJsonSchemaFormDrawerForm: React.FC<CreateFormProps> = (props) => {
   );
 };
 
-export default XflowJsonSchemaFormDrawerForm
+export default XflowJsonSchemaFormDrawerForm;

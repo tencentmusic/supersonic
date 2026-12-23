@@ -21,3 +21,12 @@ yarn-error.log
 CNAME
 /build
 /public
+# 二进制资源：prettier 无法解析（issue #51）
+*.gif
+*.jpg
+*.jpeg
+*.woff
+*.woff2
+*.ttf
+*.eot
+*.mp4

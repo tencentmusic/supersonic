@@ -424,3 +424,8 @@ ALTER TABLE s2_user add column last_login datetime DEFAULT NULL;
 
 --20251221
 ALTER TABLE s2_domain add column description varchar(500) DEFAULT NULL COMMENT '描述';
+
+--20261223
+-- s2_chat_query：持久化解析终态与失败原因（issue #53），与 sql-update-postgres.sql 对应
+alter table s2_chat_query add column `parse_state` varchar(20) DEFAULT NULL COMMENT '解析终态 PENDING/COMPLETED/FAILED';
+alter table s2_chat_query add column `parse_error_msg` varchar(2000) DEFAULT NULL COMMENT '解析失败原因（parse_state=FAILED 时写入）';

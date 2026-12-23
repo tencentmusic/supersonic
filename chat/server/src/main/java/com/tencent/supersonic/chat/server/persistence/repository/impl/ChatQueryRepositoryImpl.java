@@ -21,6 +21,7 @@ import com.tencent.supersonic.common.pojo.QueryColumn;
 import com.tencent.supersonic.common.util.JsonUtil;
 import com.tencent.supersonic.common.util.PageUtils;
 import com.tencent.supersonic.headless.api.pojo.SemanticParseInfo;
+import com.tencent.supersonic.headless.api.pojo.response.ParseResp;
 import com.tencent.supersonic.headless.api.pojo.response.ParseTimeCostResp;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -150,6 +151,8 @@ public class ChatQueryRepositoryImpl implements ChatQueryRepository {
         chatQueryDO.setAgentId(chatParseReq.getAgentId());
         chatQueryDO.setQueryResult("{}");
         chatQueryDO.setQueryState(1);
+        // 解析终态从 PENDING 开始，解析完成后由 updateParseResult 落 COMPLETED / FAILED（issue #53）
+        chatQueryDO.setParseState(ParseResp.ParseState.PENDING.name());
         try {
             chatQueryDOMapper.insert(chatQueryDO);
         } catch (Exception e) {
