@@ -19,6 +19,7 @@ import {
   getExecuteSummary,
 } from '../../service';
 import { PARSE_ERROR_TIP, PREFIX_CLS, SEARCH_EXCEPTION_TIP } from '../../common/constants';
+import { parseRequestErrorTip } from '../../utils/utils';
 import { message, Spin } from 'antd';
 import IconFont from '../IconFont';
 import ExpandParseTip from './ExpandParseTip';
@@ -247,19 +248,30 @@ const ChatItem: React.FC<Props> = ({
     // 以最新会话 id 为准，避免会话切换瞬间消息发进旧会话 (issue #27)
     const targetChatId = conversationIdRef.current;
     setParseLoading(true);
-    const parseData: any = await chatParse({
-      queryText: msg,
-      chatId: targetChatId,
-      modelId,
-      agentId,
-      filters: filter,
-    });
+    let parseData: any;
+    try {
+      parseData = await chatParse({
+        queryText: msg,
+        chatId: targetChatId,
+        modelId,
+        agentId,
+        filters: filter,
+      });
+    } catch (e) {
+      // 请求层失败（axios 超时 / HTTP 5xx / 网络错误）必须结束转圈并展示失败提示，
+      // 否则 parseLoading 永不复位，页面永久停在「意图解析中」 (issue #53)
+      if (conversationIdRef.current !== targetChatId) {
+        return;
+      }
+      setParseTip(parseRequestErrorTip(e));
+      return;
+    } finally {
+      setParseLoading(false);
+    }
     // 解析期间会话已切换：中止本次发送，避免结果落错会话
     if (conversationIdRef.current !== targetChatId) {
-      setParseLoading(false);
       return;
     }
-    setParseLoading(false);
     const { code, data } = parseData || {};
     const { state, selectedParses, candidateParses, queryId, parseTimeCost, errorMsg } = data || {};
     const parses = selectedParses?.concat(candidateParses || []) || [];
@@ -300,6 +312,11 @@ const ChatItem: React.FC<Props> = ({
 
   const initChatItem = (msg, msgData) => {
     if (msgData) {
+      // 后端持久化的解析终态：FAILED 历史项直接展示失败原因，不再落进执行分支误报“数据库繁忙” (issue #53)
+      if (msgData.parseState === ParseStateEnum.FAILED) {
+        setParseTip(msgData.parseErrorMsg || PARSE_ERROR_TIP);
+        return;
+      }
       const parseInfoOptionsValue =
         parseInfos && parseInfos.length > 0
           ? parseInfos.map(item => ({ ...item, queryId: msgData.queryId }))
@@ -434,22 +451,38 @@ const ChatItem: React.FC<Props> = ({
     // 与 sendMsg 一致：重发解析时以最新会话 id 为准 (issue #27)
     const targetChatId = conversationIdRef.current;
     setParseLoading(true);
-    const { code, data }: any = await chatParse({
-      queryText: msg,
-      chatId: targetChatId,
-      modelId,
-      agentId,
-      filters: filter,
-      parseId,
-      queryId,
-      parseInfo: parseInfoValue,
-    });
+    let parseResp: any;
+    try {
+      parseResp = await chatParse({
+        queryText: msg,
+        chatId: targetChatId,
+        modelId,
+        agentId,
+        filters: filter,
+        parseId,
+        queryId,
+        parseInfo: parseInfoValue,
+      });
+    } catch (e) {
+      // 同 sendMsg：请求层失败也要结束转圈并展示失败提示 (issue #53)
+      if (conversationIdRef.current !== targetChatId) {
+        return;
+      }
+      setParseTip(parseRequestErrorTip(e));
+      return;
+    } finally {
+      setParseLoading(false);
+    }
     // 会话已切换：中止，不再渲染结果
     if (conversationIdRef.current !== targetChatId) {
-      setParseLoading(false);
       return;
     }
-    setParseLoading(false);
+    const { code, data } = parseResp || {};
+    if (code === 200 && data?.state === ParseStateEnum.FAILED) {
+      // 重发解析也可能失败（如大模型超时）：与 sendMsg 一致展示失败原因，而不是取空候选报错 (issue #53)
+      setParseTip(data?.errorMsg || PARSE_ERROR_TIP);
+      return;
+    }
     if (code === 200) {
       setParseTimeCost(data.parseTimeCost);
       const parseInfo = data.selectedParses[0];
@@ -462,6 +495,8 @@ const ChatItem: React.FC<Props> = ({
         setEntityInfo(parseInfo.entityInfo);
       }
       onExecute(parseInfo, [parseInfo], true, true);
+    } else {
+      setParseTip(data?.errorMsg || PARSE_ERROR_TIP);
     }
   };
 

@@ -1,13 +1,14 @@
 // 引入axios库
 import axios, { AxiosInstance } from 'axios';
+import { REQUEST_TIMEOUT_MS } from '../common/constants';
 import { getToken } from '../utils/utils';
 
 // 创建axios实例
 const axiosInstance: AxiosInstance = axios.create({
   // 设置基本URL，所有请求都会使用这个URL作为前缀
   baseURL: '',
-  // 设置请求超时时间（毫秒）
-  timeout: 120000,
+  // 请求超时时间（毫秒）：须大于后端 LLM 解析最坏耗时（模型单次超时 × HTTP 重试次数），见 REQUEST_TIMEOUT_MS 注释
+  timeout: REQUEST_TIMEOUT_MS,
   // 设置请求头
   headers: {
     'Content-Type': 'application/json',

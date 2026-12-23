@@ -31,6 +31,11 @@ public class ChatQueryContext implements Serializable {
     @JsonIgnore
     private SemanticSchema semanticSchema;
     private ChatWorkflowState chatWorkflowState;
+    /**
+     * 大模型解析器（LLMSqlParser）调用大模型失败的原因。只记录不直接写入 parseResp.errorMsg：后续规则解析器若兜底成功则不作为错误返回， 仅在最终没有任何候选时由
+     * ChatWorkflowEngine 提升为 errorMsg（并标记 ErrorType.LLM_CALL_FAILED）。
+     */
+    private String llmErrorMsg;
 
     public ChatQueryContext() {
         this(new QueryNLReq());
