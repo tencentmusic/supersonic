@@ -90,26 +90,33 @@ grep -E 'showType==="CATEGORY"&&[A-Za-z_$][A-Za-z0-9_$]*\.bizName!==' packages/s
 
 `verify-bundle.mjs` 其它选项：`--webapp-dir`、`--sdk-dist`、`--grep <regex>`（`--help` 查看全部）。
 
-## Lint（issue #49）
+## 工具链状态对照表（issue #46 / #49 / #51）
 
-```bash
-cd webapp && pnpm --filter supersonic-fe lint:js     # eslint 8.57 + @umijs/fabric 规则，跑 supersonic-fe/src
-```
+命令都在 `webapp/` 下用 `pnpm --filter supersonic-fe <脚本>` 运行（Node 18.20.7，依赖用 `--frozen-lockfile` 安装）。
+`@umijs/fabric@4` 自带 eslint 8.57 / stylelint 15.11 / prettier 2.8.8，各工具版本以它为准对齐。
 
-- 之前 `lint:js` 在基线直接崩溃：`supersonic-fe` 固定 `eslint ^7`，而 `@umijs/fabric@4` 的规则是按 eslint 8 写的，
-  `no-invalid-this` 在 eslint 7 的 linter 上抛 `Cannot read properties of undefined (reading 'getScope')`。
-  现在 `eslint ^8.57.0`（fabric 自带的同一版本），并移除两个没人引用的 eslint 7 时代依赖
-  （`eslint-config-tencent`、`eslint-plugin-chalk`）。
-- 结果是确定的：**0 errors / 431 warnings，退出码 0**（存量告警如实列出，不在本单清零）。
-  按规则：`@typescript-eslint/no-unused-vars` 208、`@babel/semi` 178、`@typescript-eslint/ban-types` 21、
-  `@babel/no-unused-expressions` 14、`prefer-const` 3、`@typescript-eslint/type-annotation-spacing` 3、
-  `react/jsx-key` 2、`react/self-closing-comp` 1、`@typescript-eslint/no-empty-interface` 1。
-- 告警策略写在 `packages/supersonic-fe/.eslintrc.js` 末尾：存量命中最多的 5 条规则降为 `warn`（新代码不应再引入，
-  后续逐步清零），其余规则仍是 `error`——例如 `react-hooks/rules-of-hooks`。
-- 尚未处理（已知，另开单）：`lint:style` 同类问题（`stylelint ^13` 跑 fabric 的 stylelint 15 配置，
-  `node.rangeBy is not a function`）；`lint:prettier` 有 53 个文件不符合 prettier 风格；
-  `pnpm tsc` 因 `@ant-design/pro-form` d.ts 用了 TS 5 语法，在 TS 4.9 下产生语法错误，导致 tsc 跳过全部语义检查
-  （src 里的类型错误/未使用变量不会被 tsc 报出，只有 eslint 在报）。
+| 命令 | 修复前 | 现在（确定性结果） | 存量告警 / 待办 |
+| --- | --- | --- | --- |
+| `lint:js`（eslint 8.57） | 基线崩溃：eslint 7.32 跑 fabric 的 eslint 8 规则（#49） | **0 errors / 250 warnings，exit 0** | `@typescript-eslint/no-unused-vars` 208、`ban-types` 21、`no-unused-expressions` 14、`prefer-const` 3、`react/jsx-key` 2、`no-empty-interface` 1、`self-closing-comp` 1（5 条规则降 warn，见 `.eslintrc.js`） |
+| `lint:style`（stylelint 15.11） | 基线崩溃：stylelint 13.13 跑 fabric 的 15 配置，`node.rangeBy is not a function`（#51） | **0 errors / 621 warnings，exit 0** | `rule-empty-line-before` 296、`color-function-notation` 109、`length-zero-no-unit` 84、`alpha-value-notation` 57、`font-family-name-quotes` 14、`no-redundant-longhand-properties` 13、`number-max-precision` 10、`value-keyword-case` 9、其余 ≤6（18 条规则降 warn，见 `.stylelintrc.js`） |
+| `lint:prettier`（prettier 2.8.8） | 53 个文件不合规，exit 1（#51） | **全部合规，exit 0** | 53 个文件已全量格式化（`prettier --write --end-of-line auto`）；字体 / 图片等二进制资源已加入 `.prettierignore` |
+| `lint`（三条串联） | 第一步 `max g tmp` 即崩（Umi 3 遗留，Generator tmp not found） | **exit 0** | `max g tmp` 已从脚本移除 |
+| `tsc`（typescript 5.4.5，经 `typescript5` 别名） | TS 4.9 在 `@ant-design/pro-form` d.ts 的 TS 5 语法上报 20 个语法错误，**跳过全部语义检查**（#51） | **真实语义检查：703 errors，exit 2，清单确定** | 见下「tsc 存量」；不是 0，但从此可见 |
+| `build` / `verify:bundle` | chat-sdk 源码修复进不了产物（#46） | `build-info.json` + 逐文件 sha256 校验通过 | — |
+
+### tsc 存量（703，按错误码）
+
+`@antv/xflow` 未安装却被 `SemanticModel/HeadlessFlows`、`SemanticFlows`、`SemanticGraph` 引用（生产 bundle 里也没有 xflow，
+这些目录目前是编译不到的死代码或缺失依赖）：`TS2307` 71 + 连带的 `TS7031` 26 / `TS2347` 11 / `TS2304` 7 等。
+其余为真实类型债：`TS7006` 隐式 any 参数 214、`TS6133` 未使用变量/导入 164、`TS2322` 60、`TS2345` 42、`TS2339` 39、
+`TS2353` 12、`TS18048` 11。这些此前从未被报出（`max build` 走 babel/swc 不做类型检查，tsc 又被语法错误截断）。
+
+- `typescript5` 是 `npm:typescript@5.4.5` 的别名 devDependency：只给 `tsc` 脚本用，不动 `typescript ^4.0.3`
+  （它是 `@umijs/max@4.2.5` 等 umi 包的可选 peer，改它会让 lockfile 里整条 umi 快照链换 peer 键）。
+- `tsc` 脚本 = `max setup && node node_modules/typescript5/bin/tsc --noEmit`：`src` 里的 `@@/…` 指向 `.umi` 生成目录，
+  构建脚本会清掉它，不先 `max setup` 结果会随构建状态漂移（703 ↔ 758）；`tsconfig` 的 `exclude` 同时排除
+  `src/.umi` 与 `src/.umi-production`；`skipLibCheck: true` 保持不变。
+- 清零不在本单范围：建议按目录逐步处理，或先决定 HeadlessFlows / SemanticFlows / SemanticGraph 的去留。
 
 ## 部署 webapp 镜像并验证
 

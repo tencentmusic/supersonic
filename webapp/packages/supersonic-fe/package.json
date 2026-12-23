@@ -41,7 +41,7 @@
     "test": "max test",
     "test:all": "node ./tests/run-tests.js",
     "test:component": "max test ./src/components",
-    "tsc": "tsc --noEmit"
+    "tsc": "max setup && node node_modules/typescript5/bin/tsc --noEmit"
   },
   "lint-staged": {
     "**/*.less": "stylelint --syntax less",
@@ -131,6 +131,7 @@
     "puppeteer-core": "^5.0.0",
     "stylelint": "^15.11.0",
     "typescript": "^4.0.3",
+    "typescript5": "npm:typescript@5.4.5",
     "umi-presets-pro": "2.0.2"
   },
   "engines": {
