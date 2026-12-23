@@ -1,6 +1,6 @@
-import React, { useState } from 'react'
-import { Modal, Form, Input, Select } from 'antd'
-import type { EntityCanvasModel } from '../interface'
+import React, { useState } from 'react';
+import { Modal, Form, Input, Select } from 'antd';
+import type { EntityCanvasModel } from '../interface';
 
 const formItemLayout = {
   labelCol: {
@@ -11,30 +11,30 @@ const formItemLayout = {
     xs: { span: 24 },
     sm: { span: 16 },
   },
-}
+};
 
 interface Props {
-  visible: boolean
-  onOk: (value: any) => void
-  onCancel: () => void
-  sourceEntity?: EntityCanvasModel
-  targetEntity?: EntityCanvasModel
+  visible: boolean;
+  onOk: (value: any) => void;
+  onCancel: () => void;
+  sourceEntity?: EntityCanvasModel;
+  targetEntity?: EntityCanvasModel;
 }
 
 const CreateRelationModal = (props: Props) => {
-  const { visible, sourceEntity, targetEntity, onOk, onCancel } = props
-  const [confirmLoading, setConfirmLoading] = useState<boolean>(false)
-  const [form] = Form.useForm()
+  const { visible, sourceEntity, targetEntity, onOk, onCancel } = props;
+  const [confirmLoading, setConfirmLoading] = useState<boolean>(false);
+  const [form] = Form.useForm();
 
   const handleOK = () => {
-    form.validateFields().then(values => {
-      setConfirmLoading(true)
+    form.validateFields().then((values) => {
+      setConfirmLoading(true);
       const cb = () => {
-        setConfirmLoading(false)
-      }
-      onOk({ ...values, cb })
-    })
-  }
+        setConfirmLoading(false);
+      };
+      onOk({ ...values, cb });
+    });
+  };
 
   return (
     <Modal
@@ -83,7 +83,7 @@ const CreateRelationModal = (props: Props) => {
         </Form.Item>
       </Form>
     </Modal>
-  )
-}
+  );
+};
 
-export default CreateRelationModal
+export default CreateRelationModal;

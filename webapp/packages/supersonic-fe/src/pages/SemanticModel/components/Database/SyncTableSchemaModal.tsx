@@ -155,9 +155,7 @@ const SyncTableSchemaModal: React.FC<Props> = ({
     }
   };
 
-  const tableColumns: any[] = [
-    { dataIndex: 'name', title: '表名' },
-  ];
+  const tableColumns: any[] = [{ dataIndex: 'name', title: '表名' }];
 
   const syncedColumns: any[] = [
     { dataIndex: 'tableName', title: '表名' },

@@ -57,4 +57,4 @@ const GraphToolBar: React.FC<Props> = ({ onClick }) => {
   );
 };
 
-export default GraphToolBar
+export default GraphToolBar;

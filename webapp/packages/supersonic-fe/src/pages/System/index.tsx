@@ -271,9 +271,7 @@ const System: React.FC = () => {
           </Col>
           <Col span={6} style={{ background: '#fff' }}>
             <div style={{ marginTop: 20 }}>
-              <Anchor
-                items={[...anchorItems, { key: 'mcp', href: '#mcp', title: 'MCP 配置' }]}
-              />
+              <Anchor items={[...anchorItems, { key: 'mcp', href: '#mcp', title: 'MCP 配置' }]} />
             </div>
           </Col>
         </Row>

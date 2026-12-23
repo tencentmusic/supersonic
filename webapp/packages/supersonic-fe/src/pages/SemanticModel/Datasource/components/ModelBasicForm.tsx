@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Form, Input, Spin, Select, message } from 'antd';
 import type { FormInstance } from 'antd/lib/form';
-import {getDbNames, getTables, getDimensionList, getCatalogs} from '../../service';
+import { getDbNames, getTables, getDimensionList, getCatalogs } from '../../service';
 import { ISemantic } from '../../data';
 import FormItemTitle from '@/components/FormHelper/FormItemTitle';
 
@@ -24,7 +24,7 @@ const ModelBasicForm: React.FC<Props> = ({
   mode = 'normal',
 }) => {
   const [currentDbLinkConfigId, setCurrentDbLinkConfigId] = useState<number>();
-  const [currentCatalog, setCurrentCatalog] = useState<string>("");
+  const [currentCatalog, setCurrentCatalog] = useState<string>('');
   const [catalogList, setCatalogList] = useState<string[]>([]);
   const [dbNameList, setDbNameList] = useState<string[]>([]);
   const [tableNameList, setTableNameList] = useState<any[]>([]);
@@ -61,7 +61,7 @@ const ModelBasicForm: React.FC<Props> = ({
       setCatalogSelectOpen(true);
       setDbNameList([]);
     } else {
-      queryDbNameList(databaseId, "");
+      queryDbNameList(databaseId, '');
       setCatalogSelectOpen(false);
       setCatalogList([]);
     }
@@ -69,20 +69,20 @@ const ModelBasicForm: React.FC<Props> = ({
       catalog: undefined,
       dbName: undefined,
       tableName: undefined,
-    })
+    });
   };
 
   const queryCatalogList = async (databaseId: number) => {
     setLoading(true);
     const { code, data, msg } = await getCatalogs(databaseId);
-    setLoading(false)
+    setLoading(false);
     if (code === 200) {
       const list = data || [];
       setCatalogList(list);
     } else {
       message.error(msg);
     }
-  }
+  };
 
   const onCatalogSelect = (catalog: string) => {
     if (currentDbLinkConfigId) {
@@ -92,9 +92,9 @@ const ModelBasicForm: React.FC<Props> = ({
       catalog: catalog,
       dbName: undefined,
       tableName: undefined,
-    })
+    });
     setCurrentCatalog(catalog);
-  }
+  };
 
   const queryDbNameList = async (databaseId: number, catalog: string) => {
     setLoading(true);
@@ -113,7 +113,11 @@ const ModelBasicForm: React.FC<Props> = ({
       return;
     }
     setLoading(true);
-    const { code, data, msg } = await getTables(currentDbLinkConfigId, currentCatalog, databaseName);
+    const { code, data, msg } = await getTables(
+      currentDbLinkConfigId,
+      currentCatalog,
+      databaseName,
+    );
     setLoading(false);
     if (code === 200) {
       const list = data || [];
@@ -139,36 +143,41 @@ const ModelBasicForm: React.FC<Props> = ({
               onSelect={(dbLinkConfigId: number, option) => {
                 onDatabaseSelect(dbLinkConfigId, option.type);
                 setCurrentDbLinkConfigId(dbLinkConfigId);
-                setCurrentCatalog("");
+                setCurrentCatalog('');
               }}
             >
               {databaseConfigList.map((item) => (
-                <Select.Option key={item.id} value={item.id} disabled={!item.hasUsePermission} type={item.type}>
+                <Select.Option
+                  key={item.id}
+                  value={item.id}
+                  disabled={!item.hasUsePermission}
+                  type={item.type}
+                >
                   {item.name}
                 </Select.Option>
               ))}
             </Select>
           </FormItem>
 
-           <FormItem
-              name="catalog"
-              label="Catalog"
-              rules={[{ required: catalogSelectOpen, message: '请选择Catalog' }]}
-              hidden={!catalogSelectOpen}
+          <FormItem
+            name="catalog"
+            label="Catalog"
+            rules={[{ required: catalogSelectOpen, message: '请选择Catalog' }]}
+            hidden={!catalogSelectOpen}
+          >
+            <Select
+              showSearch
+              placeholder="请选择Catalog"
+              disabled={isEdit}
+              onSelect={onCatalogSelect}
             >
-              <Select
-                showSearch
-                placeholder="请选择Catalog"
-                disabled={isEdit}
-                onSelect={onCatalogSelect}
-              >
-                {catalogList.map((item) => (
-                  <Select.Option key={item} value={item}>
-                    {item}
-                  </Select.Option>
-                ))}
-              </Select>
-            </FormItem>
+              {catalogList.map((item) => (
+                <Select.Option key={item} value={item}>
+                  {item}
+                </Select.Option>
+              ))}
+            </Select>
+          </FormItem>
 
           <FormItem
             name="dbName"
@@ -183,7 +192,7 @@ const ModelBasicForm: React.FC<Props> = ({
                 queryTableNameList(dbName);
                 form.setFieldsValue({
                   tableName: undefined,
-                })
+                });
               }}
             >
               {dbNameList.map((item) => (

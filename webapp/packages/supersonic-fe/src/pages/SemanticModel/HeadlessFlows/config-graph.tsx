@@ -1,6 +1,6 @@
-import { createGraphConfig } from '@antv/xflow'
+import { createGraphConfig } from '@antv/xflow';
 
-export const useGraphConfig = createGraphConfig(config => {
+export const useGraphConfig = createGraphConfig((config) => {
   /** 预设XFlow画布配置项 */
   config.setX6Config({
     grid: true,
@@ -28,5 +28,5 @@ export const useGraphConfig = createGraphConfig(config => {
       /** 不允许连接到画布空白位置, 即没有目标节点时连线会自动消失 */
       allowBlank: false,
     },
-  })
-})
+  });
+});
