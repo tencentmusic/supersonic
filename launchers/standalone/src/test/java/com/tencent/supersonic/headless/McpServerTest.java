@@ -10,11 +10,13 @@ import com.tencent.supersonic.auth.authentication.utils.TokenService;
 import com.tencent.supersonic.chat.server.service.AgentService;
 import com.tencent.supersonic.common.config.EmbeddingConfig;
 import com.tencent.supersonic.common.pojo.User;
+import com.tencent.supersonic.common.pojo.enums.FilterOperatorEnum;
 import com.tencent.supersonic.common.service.EmbeddingService;
 import com.tencent.supersonic.demo.S2VisitsDemo;
 import com.tencent.supersonic.headless.api.pojo.request.DatabaseReq;
 import com.tencent.supersonic.headless.api.pojo.response.DatabaseResp;
 import com.tencent.supersonic.headless.api.pojo.response.DatasourceMetadataResp;
+import com.tencent.supersonic.headless.api.pojo.response.DatasourceRelationMetadata;
 import com.tencent.supersonic.headless.api.pojo.response.MetricResp;
 import com.tencent.supersonic.headless.api.pojo.response.ModelResp;
 import com.tencent.supersonic.headless.api.pojo.response.DimensionResp;
@@ -2059,6 +2061,131 @@ public class McpServerTest extends BaseApplication {
             assertTrue(isError(badEntity), textOf(badEntity));
             assertTrue(textOf(badEntity).contains("entity"), textOf(badEntity));
         }
+    }
+
+    /** issue #23：create_model_relation 落库前校验并规范化 joinType/joinConditions。 */
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testCreateModelRelationNormalizesJoinShape() throws Exception {
+        DatabaseResp database = createTestDatabase();
+        User admin = DataUtils.getUser();
+        long suffix = System.currentTimeMillis();
+        ModelResp modelA =
+                datasourceMetadataService.createModel(database.getId(),
+                        Map.of("name", "关系模型A" + suffix, "bizName", "mcp_rela_" + suffix + "_a",
+                                "sql", "select user_name, page, 1 as pv from s2_pv_uv_statis"),
+                        admin);
+        ModelResp modelB =
+                datasourceMetadataService.createModel(database.getId(),
+                        Map.of("name", "关系模型B" + suffix, "bizName", "mcp_rela_" + suffix + "_b",
+                                "sql", "select user_name, page, 1 as pv from s2_pv_uv_statis"),
+                        admin);
+        cleanups.add(() -> datasourceMetadataService.deleteModel(database.getId(), modelA.getId(),
+                admin));
+        cleanups.add(() -> datasourceMetadataService.deleteModel(database.getId(), modelB.getId(),
+                admin));
+
+        String token =
+                createToken("relation-shape-token", Collections.singletonList(database.getId()));
+        try (McpSyncClient client = streamableClient(token)) {
+            client.initialize();
+
+            // joinType 简写归一 + 缺 operator 补 "="，落库即规范形状（可被语义图读回）
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("fromModelId", modelA.getId());
+            payload.put("toModelId", modelB.getId());
+            payload.put("joinType", "left");
+            payload.put("joinConditions",
+                    List.of(Map.of("leftField", "user_name", "rightField", "user_name")));
+            CallToolResult created = callTool(client, "create_model_relation",
+                    Map.of("databaseId", database.getId(), "payload", payload));
+            assertFalse(isError(created), textOf(created));
+            Long relationId = createdId(created);
+
+            DatasourceRelationMetadata persisted =
+                    findPersistedRelation(database.getId(), relationId);
+            assertEquals("left join", persisted.getJoinType());
+            assertEquals(1, persisted.getJoinConditions().size());
+            assertEquals(FilterOperatorEnum.EQUALS,
+                    persisted.getJoinConditions().get(0).getOperator());
+            assertEquals("user_name", persisted.getJoinConditions().get(0).getLeftField());
+
+            // operator 传 "=" 符号同样归一为 EQUALS；joinType 大小写/多空格也归一
+            Map<String, Object> symbolPayload = new LinkedHashMap<>();
+            symbolPayload.put("fromModelId", modelB.getId());
+            symbolPayload.put("toModelId", modelA.getId());
+            symbolPayload.put("joinType", "INNER   JOIN");
+            symbolPayload.put("joinConditions", List.of(
+                    Map.of("leftField", "user_name", "rightField", "user_name", "operator", "=")));
+            CallToolResult symbolCreated = callTool(client, "create_model_relation",
+                    Map.of("databaseId", database.getId(), "payload", symbolPayload));
+            assertFalse(isError(symbolCreated), textOf(symbolCreated));
+            DatasourceRelationMetadata symbolPersisted =
+                    findPersistedRelation(database.getId(), createdId(symbolCreated));
+            assertEquals("inner join", symbolPersisted.getJoinType());
+            assertEquals(FilterOperatorEnum.EQUALS,
+                    symbolPersisted.getJoinConditions().get(0).getOperator());
+
+            // 非法 joinType 明确报错
+            CallToolResult badJoinType = callTool(client, "create_model_relation", Map.of(
+                    "databaseId", database.getId(), "payload",
+                    Map.of("fromModelId", modelA.getId(), "toModelId", modelB.getId(), "joinType",
+                            "cross join", "joinConditions",
+                            List.of(Map.of("leftField", "user_name", "rightField", "user_name")))));
+            assertTrue(isError(badJoinType), textOf(badJoinType));
+            assertTrue(textOf(badJoinType).contains("joinType"), textOf(badJoinType));
+
+            // joinConditions 空数组报错
+            CallToolResult emptyConditions = callTool(client, "create_model_relation",
+                    Map.of("databaseId", database.getId(), "payload",
+                            Map.of("fromModelId", modelA.getId(), "toModelId", modelB.getId(),
+                                    "joinType", "left join", "joinConditions", List.of())));
+            assertTrue(isError(emptyConditions), textOf(emptyConditions));
+            assertTrue(textOf(emptyConditions).contains("joinConditions"), textOf(emptyConditions));
+
+            // joinConditions 元素缺 rightField 报错
+            CallToolResult missingField = callTool(client, "create_model_relation",
+                    Map.of("databaseId", database.getId(), "payload",
+                            Map.of("fromModelId", modelA.getId(), "toModelId", modelB.getId(),
+                                    "joinType", "left join", "joinConditions",
+                                    List.of(Map.of("leftField", "user_name")))));
+            assertTrue(isError(missingField), textOf(missingField));
+            assertTrue(textOf(missingField).contains("rightField"), textOf(missingField));
+
+            // 关联字段不存在于对应模型报错
+            CallToolResult unknownField = callTool(client, "create_model_relation", Map.of(
+                    "databaseId", database.getId(), "payload",
+                    Map.of("fromModelId", modelA.getId(), "toModelId", modelB.getId(), "joinType",
+                            "left join", "joinConditions", List.of(Map.of("leftField",
+                                    "no_such_field", "rightField", "user_name")))));
+            assertTrue(isError(unknownField), textOf(unknownField));
+            assertTrue(textOf(unknownField).contains("no_such_field"), textOf(unknownField));
+
+            // from/to 模型不存在（或不属于该数据源）报错
+            CallToolResult unknownModel = callTool(client, "create_model_relation", Map.of(
+                    "databaseId", database.getId(), "payload",
+                    Map.of("fromModelId", 999999999L, "toModelId", modelB.getId(), "joinType",
+                            "left join", "joinConditions",
+                            List.of(Map.of("leftField", "user_name", "rightField", "user_name")))));
+            assertTrue(isError(unknownModel), textOf(unknownModel));
+            assertTrue(textOf(unknownModel).contains("fromModel"), textOf(unknownModel));
+
+            // update_model_relation 同样归一：joinType 简写 inner → inner join 落库
+            Map<String, Object> changes = new LinkedHashMap<>();
+            changes.put("id", relationId);
+            changes.put("joinType", "inner");
+            CallToolResult updated = callTool(client, "update_model_relation",
+                    Map.of("databaseId", database.getId(), "payload", changes));
+            assertFalse(isError(updated), textOf(updated));
+            assertEquals("inner join",
+                    findPersistedRelation(database.getId(), relationId).getJoinType());
+        }
+    }
+
+    private DatasourceRelationMetadata findPersistedRelation(Long databaseId, Long relationId) {
+        return datasourceMetadataService.getMetadata(databaseId, DataUtils.getUser()).getRelations()
+                .stream().filter(rela -> relationId.equals(rela.getId())).findFirst().orElseThrow(
+                        () -> new IllegalStateException("relation not persisted: " + relationId));
     }
 
     /** 缺陷④：preview_model_build 返回的 semanticColumns 每列只出现一次。 */
