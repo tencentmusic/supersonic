@@ -90,6 +90,27 @@ grep -E 'showType==="CATEGORY"&&[A-Za-z_$][A-Za-z0-9_$]*\.bizName!==' packages/s
 
 `verify-bundle.mjs` 其它选项：`--webapp-dir`、`--sdk-dist`、`--grep <regex>`（`--help` 查看全部）。
 
+## Lint（issue #49）
+
+```bash
+cd webapp && pnpm --filter supersonic-fe lint:js     # eslint 8.57 + @umijs/fabric 规则，跑 supersonic-fe/src
+```
+
+- 之前 `lint:js` 在基线直接崩溃：`supersonic-fe` 固定 `eslint ^7`，而 `@umijs/fabric@4` 的规则是按 eslint 8 写的，
+  `no-invalid-this` 在 eslint 7 的 linter 上抛 `Cannot read properties of undefined (reading 'getScope')`。
+  现在 `eslint ^8.57.0`（fabric 自带的同一版本），并移除两个没人引用的 eslint 7 时代依赖
+  （`eslint-config-tencent`、`eslint-plugin-chalk`）。
+- 结果是确定的：**0 errors / 431 warnings，退出码 0**（存量告警如实列出，不在本单清零）。
+  按规则：`@typescript-eslint/no-unused-vars` 208、`@babel/semi` 178、`@typescript-eslint/ban-types` 21、
+  `@babel/no-unused-expressions` 14、`prefer-const` 3、`@typescript-eslint/type-annotation-spacing` 3、
+  `react/jsx-key` 2、`react/self-closing-comp` 1、`@typescript-eslint/no-empty-interface` 1。
+- 告警策略写在 `packages/supersonic-fe/.eslintrc.js` 末尾：存量命中最多的 5 条规则降为 `warn`（新代码不应再引入，
+  后续逐步清零），其余规则仍是 `error`——例如 `react-hooks/rules-of-hooks`。
+- 尚未处理（已知，另开单）：`lint:style` 同类问题（`stylelint ^13` 跑 fabric 的 stylelint 15 配置，
+  `node.rangeBy is not a function`）；`lint:prettier` 有 53 个文件不符合 prettier 风格；
+  `pnpm tsc` 因 `@ant-design/pro-form` d.ts 用了 TS 5 语法，在 TS 4.9 下产生语法错误，导致 tsc 跳过全部语义检查
+  （src 里的类型错误/未使用变量不会被 tsc 报出，只有 eslint 在报）。
+
 ## 部署 webapp 镜像并验证
 
 ```bash

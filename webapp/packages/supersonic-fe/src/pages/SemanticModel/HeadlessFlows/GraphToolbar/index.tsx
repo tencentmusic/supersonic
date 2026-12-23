@@ -13,10 +13,11 @@ interface Props {
 const GraphToolbar = (props: Props) => {
   const { onAddNodeClick, onDeleteNodeClick, onConnectEdgeClick } = props
   const [selectedNodes, setSelectedNodes] = React.useState([])
+  // react-hooks/rules-of-hooks：hook 只能在组件顶层调用；原先在下面的普通函数里调用，渲染期调用顺序等价
+  const appRef = useXFlowApp()
 
   /** 监听画布中选中的节点 */
   const watchModelService = async () => {
-    const appRef = useXFlowApp()
     const modelService = appRef && appRef?.modelService
     if (modelService) {
       const model = await MODELS.SELECTED_NODES.getModel(modelService)
