@@ -138,7 +138,7 @@ public class Configuration {
                 .withKeywordsLowerCase(false).withClauseEndsLine(true)
                 .withAlwaysUseParentheses(false).withSelectListItemsOnSeparateLines(false)
                 .withUpdateSetListNewline(false).withIndentation(0);
-        if (EngineType.MYSQL.equals(engineType)) {
+        if (EngineType.MYSQL.equals(engineType) || EngineType.ORACLE.equals(engineType)) {
             // no backticks around function name
             config = config.withQuoteAllIdentifiers(false);
         }
