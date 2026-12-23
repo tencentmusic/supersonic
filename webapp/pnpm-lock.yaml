@@ -523,8 +523,8 @@ importers:
         specifier: ^5.0.0
         version: 5.5.0
       stylelint:
-        specifier: ^13.0.0
-        version: 13.13.1
+        specifier: ^15.11.0
+        version: 15.11.0(typescript@5.4.5)
       typescript:
         specifier: ^4.0.3
         version: 4.9.5
