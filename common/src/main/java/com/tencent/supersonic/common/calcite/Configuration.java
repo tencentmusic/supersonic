@@ -139,8 +139,9 @@ public class Configuration {
                 .withAlwaysUseParentheses(false).withSelectListItemsOnSeparateLines(false)
                 .withUpdateSetListNewline(false).withIndentation(0);
         if (EngineType.MYSQL.equals(engineType) || EngineType.ORACLE.equals(engineType)) {
-            // no backticks around function name
-            config = config.withQuoteAllIdentifiers(false);
+            // route identifiers through dialect.quoteIdentifier so reserved words get quoted;
+            // the Oracle/MySQL dialects still keep plain identifiers unquoted
+            config = config.withQuoteAllIdentifiers(true);
         }
         return config;
     }
