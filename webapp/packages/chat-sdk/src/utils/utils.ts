@@ -1,4 +1,3 @@
-import moment, { Moment } from 'moment';
 import { NumericUnit } from '../common/constants';
 import { isString } from 'lodash';
 import { ColumnType } from '../common/type';
@@ -108,58 +107,15 @@ export const formatNumberWithCN = (num: number) => {
   }
 };
 
-export const groupByColumn = (data: any[], column: string) => {
-  return data.reduce((result, item) => {
-    const resultData = { ...result };
-    const key = item[column];
-    if (!resultData[key]) {
-      resultData[key] = [];
-    }
-    resultData[key].push(item);
-    return resultData;
-  }, {});
-};
-
-// 获取任意两个日期中的所有日期
-export function enumerateDaysBetweenDates(startDate: Moment, endDate: Moment, dateType?: any) {
-  let daysList: any[] = [];
-  const day = endDate.diff(startDate, dateType || 'days');
-  const format = dateType === 'months' ? 'YYYY-MM' : 'YYYY-MM-DD';
-  daysList.push(startDate.format(format));
-  for (let i = 1; i <= day; i++) {
-    daysList.push(startDate.add(1, dateType || 'days').format(format));
-  }
-  return daysList;
-}
-
-export const normalizeTrendData = (
-  resultList: any[],
-  dateColumnName: string,
-  valueColumnName: string,
-  startDate: string,
-  endDate: string,
-  dateType?: string
-) => {
-  const dateList = enumerateDaysBetweenDates(moment(startDate), moment(endDate), dateType);
-  const result = dateList.map(date => {
-    const item = resultList.find(
-      result =>
-        moment(result[dateColumnName]).format(dateType === 'months' ? 'YYYY-MM' : 'YYYY-MM-DD') ===
-        date
-    );
-    return {
-      ...(item || {}),
-      [dateColumnName]: date,
-      [valueColumnName]: item ? item[valueColumnName] : 0,
-    };
-  });
-  return result;
-};
-
-export const getMinMaxDate = (resultList: any[], dateColumnName: string) => {
-  const dateList = resultList.map(item => moment(item[dateColumnName]));
-  return [moment.min(dateList).format('YYYY-MM-DD'), moment.max(dateList).format('YYYY-MM-DD')];
-};
+// 图表数据变换纯函数已迁至 trendChartData.ts（无 DOM 依赖，便于单测）；此处保留同名导出以兼容既有引用
+export {
+  groupByColumn,
+  enumerateDaysBetweenDates,
+  normalizeTrendData,
+  getMinMaxDate,
+  buildTrendChartData,
+} from './trendChartData';
+export type { TrendChartSeries } from './trendChartData';
 
 export function hexToRgbObj(hex) {
   var result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
