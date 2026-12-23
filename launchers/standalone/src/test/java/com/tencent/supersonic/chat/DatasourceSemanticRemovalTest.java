@@ -56,10 +56,11 @@ public class DatasourceSemanticRemovalTest extends BaseTest {
         SemanticParseInfo parseInfo = parseResp.getSelectedParses().get(0);
         assertEquals(MetricModelQuery.QUERY_MODE, parseInfo.getQueryMode());
 
-        String executeJson = String.format("{\"queryText\":\"超音数访问次数\",\"chatId\":%d,"
-                + "\"agentId\":%d,\"parseId\":%d,\"queryId\":%d,\"saveAnswer\":false,"
-                + "\"chatMode\":\"DATASOURCE\",\"databaseId\":1,"
-                + "\"confirmationToken\":\"legacy-token\",\"confirmed\":true}",
+        String executeJson = String.format(
+                "{\"queryText\":\"超音数访问次数\",\"chatId\":%d,"
+                        + "\"agentId\":%d,\"parseId\":%d,\"queryId\":%d,\"saveAnswer\":false,"
+                        + "\"chatMode\":\"DATASOURCE\",\"databaseId\":1,"
+                        + "\"confirmationToken\":\"legacy-token\",\"confirmed\":true}",
                 DataUtils.ONE_TURNS_CHAT_ID, visitsAgent.getId(), parseInfo.getId(),
                 parseResp.getQueryId());
         ChatExecuteReq executeReq = JsonUtil.toObject(executeJson, ChatExecuteReq.class);
@@ -100,8 +101,8 @@ public class DatasourceSemanticRemovalTest extends BaseTest {
             Agent updated = agentService.updateAgent(created, DataUtils.getUser());
             assertEquals("updated legacy datasource tool agent", updated.getDescription());
 
-            ChatParseResp parseResp = chatQueryService
-                    .parse(DataUtils.getChatParseReq(DataUtils.ONE_TURNS_CHAT_ID,
+            ChatParseResp parseResp =
+                    chatQueryService.parse(DataUtils.getChatParseReq(DataUtils.ONE_TURNS_CHAT_ID,
                             created.getId(), "超音数访问次数", false));
             assertTrue(parseResp.getSelectedParses().size() > 0);
         } finally {

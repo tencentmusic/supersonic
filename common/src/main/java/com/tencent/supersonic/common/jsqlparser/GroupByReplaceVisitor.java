@@ -2,7 +2,6 @@ package com.tencent.supersonic.common.jsqlparser;
 
 import lombok.extern.slf4j.Slf4j;
 import net.sf.jsqlparser.expression.Expression;
-import net.sf.jsqlparser.expression.Function;
 import net.sf.jsqlparser.expression.operators.relational.ExpressionList;
 import net.sf.jsqlparser.schema.Column;
 import net.sf.jsqlparser.statement.select.GroupByElement;
@@ -35,8 +34,11 @@ public class GroupByReplaceVisitor implements GroupByVisitor {
     private void replaceExpression(Expression expression) {
         if (expression instanceof Column) {
             SqlReplaceHelper.replaceColumn((Column) expression, fieldNameMap, exactReplace);
-        } else if (expression instanceof Function) {
-            SqlReplaceHelper.replaceFunction((Function) expression, fieldNameMap, exactReplace);
+        } else {
+            // traverse nested expressions too (e.g. columns inside FORMATDATETIME(CAST(col AS
+            // TIMESTAMP)) after time-granularity wrapping), aligning GROUP BY with the deep
+            // replacement semantics the SELECT items already get from FieldReplaceVisitor
+            expression.accept(new FieldReplaceVisitor(fieldNameMap, exactReplace));
         }
     }
 }
