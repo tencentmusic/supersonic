@@ -24,3 +24,9 @@ assembly/build/*-SNAPSHOT
 benchmark/res/
 .pi/
 docker/supersonic_pg/
+
+# E2E 真实配置与截图产出（issue #39）：模板 .env.e2e.example 入库，真实值与截图不入库
+.env.e2e
+scripts/e2e/screenshots/
+scripts/e2e/node_modules/
+scripts/e2e/package-lock.json
