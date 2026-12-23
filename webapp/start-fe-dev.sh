@@ -1,34 +1,7 @@
-#!/bin/bash
-
-node_version=$(node -v)
-
-major_version=$(echo $node_version | cut -d'.' -f1 | tr -d 'v')
-
-if [ $major_version -ge 17 ]; then
-  export NODE_OPTIONS=--openssl-legacy-provider
-fi
-
-if ! command -v pnpm >/dev/null 2>&1; then
-  npm i -g pnpm
-fi
-
-rm -rf ./packages/supersonic-fe/src/.umi ./packages/supersonic-fe/src/.umi-production
-
-cd ./packages/chat-sdk
-
-pnpm i
-
-pnpm run build
-if [ $? -ne 0 ]; then
-    echo "Failed to build chat sdk."
-    exit 1
-fi
-pnpm link --global
-
-cd ../supersonic-fe
-
-pnpm link ../chat-sdk
-
-pnpm i
-
-pnpm start
+#!/bin/sh
+# 前端开发服务器（supersonic-fe，端口 9000）。
+#
+# 实现已抽到 scripts/build-webapp.mjs，与 start-fe-dev.bat / start-fe-pnpm-workspace-dev.* 共用（issue #49）：
+#   固定 pnpm 版本 + 整个工作区 --frozen-lockfile 安装 → supersonic-fe start（max dev）。
+# 开发时 umi 经 alias 直接编译 chat-sdk 源码，不再需要 pnpm link 或 watch chat-sdk dist。
+exec node "$(dirname "$0")/scripts/build-webapp.mjs" dev "$@"

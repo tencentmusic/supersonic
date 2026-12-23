@@ -10,8 +10,20 @@ pnpm workspace，两个包：
 > 包名是 `supersonic-chat-sdk`，不是 `chat-sdk`。`pnpm --filter chat-sdk build` 会打印
 > `No projects matched the filters` 并以 **exit 0** 结束——脚本里用它不会报错，但什么也没构建。
 
-工具链：Node 18.20.7 + pnpm 9.15.9（`package.json` 的 `packageManager` 字段；`start-fe-prod.sh` 用
-`npx -y pnpm@9.15.9` 固定版本，避免全局 pnpm 大版本不同导致 lockfile 被改写/依赖被重新解析）。
+工具链：Node 18.20.7 + pnpm 9.15.9（`package.json` 的 `packageManager` 字段；构建脚本用
+`npx -y pnpm@<packageManager>` 固定版本，避免全局 pnpm 大版本不同导致 lockfile 被改写/依赖被重新解析）。
+
+## 脚本：所有入口都是 `scripts/build-webapp.mjs` 的薄封装
+
+| 用途 | macOS / Linux | Windows | 等价于 |
+| --- | --- | --- | --- |
+| 生产构建（含安装、校验、打包） | `sh ./start-fe-prod.sh` | `start-fe-prod.bat` | `node scripts/build-webapp.mjs prod`（`pnpm build:all`） |
+| 开发服务器（端口 9000） | `sh ./start-fe-dev.sh` 或 `sh ./start-fe-pnpm-workspace-dev.sh` | `start-fe-dev.bat` 或 `start-fe-pnpm-workspace-dev.bat` | `node scripts/build-webapp.mjs dev`（`pnpm dev`） |
+| 跳过安装的生产构建 | `sh ./start-fe-prod.sh --skip-install` | `start-fe-prod.bat --skip-install` | `pnpm build` |
+
+`.sh` / `.bat` 只做一行转发，流程只维护一份（`scripts/build-webapp.mjs`，issue #49）；旧的
+`pnpm i` 两遍 + `pnpm link --global` 流程已废弃——supersonic-fe 经 alias 直接编译 chat-sdk 源码，
+开发与构建都不需要 chat-sdk 的 dist，也不需要 link。`--skip-tar` 可跳过打包。
 
 ## 构建链路：谁消费什么
 
@@ -39,20 +51,22 @@ packages/chat-sdk/src ──(umi alias: supersonic-chat-sdk → ../../chat-sdk/s
 
 ```bash
 cd webapp
-sh ./start-fe-prod.sh        # assembly/bin/supersonic-build.sh 走的就是它
+sh ./start-fe-prod.sh        # assembly/bin/supersonic-build.sh 走的就是它；Windows 用 start-fe-prod.bat
 ```
 
-`start-fe-prod.sh` 等价于：
+`prod` 模式等价于：
 
 ```bash
 npx -y pnpm@9.15.9 install --frozen-lockfile          # 整个工作区装一次（不要用 pnpm link）
 npx -y pnpm@9.15.9 --filter supersonic-chat-sdk build  # → packages/chat-sdk/dist/index.es.js
 npx -y pnpm@9.15.9 --filter supersonic-fe build:os-local # → packages/supersonic-fe/supersonic-webapp/
 node scripts/verify-bundle.mjs                         # 产物必须是当前 chat-sdk 源码打的，否则失败
-tar -zcvf supersonic-webapp.tar.gz -C packages/supersonic-fe ./supersonic-webapp
+tar -zcvf supersonic-webapp.tar.gz -C packages/supersonic-fe ./supersonic-webapp   # Windows 10+ 自带 tar.exe
 ```
 
-开发模式不变：`sh ./start-fe-pnpm-workspace-dev.sh`（或 `start-fe-dev.sh`）。
+Windows 说明：脚本逻辑与 macOS/Linux 完全一致（同一份 Node 实现），差异只在 `.bat` 转发行；
+`node.exe` / `tar.exe` 直接执行、`npx` 经 shell 执行以兼容 `.cmd`。Windows 实机验证待主机恢复后补，
+当前验证口径为：`.sh` 实机端到端通过 + `.bat` 静态检查（`node scripts/check-bat-scripts.mjs`）。
 
 ## 核对产物是否包含某次源码修复
 
@@ -76,14 +90,35 @@ grep -E 'showType==="CATEGORY"&&[A-Za-z_$][A-Za-z0-9_$]*\.bizName!==' packages/s
 
 `verify-bundle.mjs` 其它选项：`--webapp-dir`、`--sdk-dist`、`--grep <regex>`（`--help` 查看全部）。
 
+## Lint（issue #49）
+
+```bash
+cd webapp && pnpm --filter supersonic-fe lint:js     # eslint 8.57 + @umijs/fabric 规则，跑 supersonic-fe/src
+```
+
+- 之前 `lint:js` 在基线直接崩溃：`supersonic-fe` 固定 `eslint ^7`，而 `@umijs/fabric@4` 的规则是按 eslint 8 写的，
+  `no-invalid-this` 在 eslint 7 的 linter 上抛 `Cannot read properties of undefined (reading 'getScope')`。
+  现在 `eslint ^8.57.0`（fabric 自带的同一版本），并移除两个没人引用的 eslint 7 时代依赖
+  （`eslint-config-tencent`、`eslint-plugin-chalk`）。
+- 结果是确定的：**0 errors / 431 warnings，退出码 0**（存量告警如实列出，不在本单清零）。
+  按规则：`@typescript-eslint/no-unused-vars` 208、`@babel/semi` 178、`@typescript-eslint/ban-types` 21、
+  `@babel/no-unused-expressions` 14、`prefer-const` 3、`@typescript-eslint/type-annotation-spacing` 3、
+  `react/jsx-key` 2、`react/self-closing-comp` 1、`@typescript-eslint/no-empty-interface` 1。
+- 告警策略写在 `packages/supersonic-fe/.eslintrc.js` 末尾：存量命中最多的 5 条规则降为 `warn`（新代码不应再引入，
+  后续逐步清零），其余规则仍是 `error`——例如 `react-hooks/rules-of-hooks`。
+- 尚未处理（已知，另开单）：`lint:style` 同类问题（`stylelint ^13` 跑 fabric 的 stylelint 15 配置，
+  `node.rangeBy is not a function`）；`lint:prettier` 有 53 个文件不符合 prettier 风格；
+  `pnpm tsc` 因 `@ant-design/pro-form` d.ts 用了 TS 5 语法，在 TS 4.9 下产生语法错误，导致 tsc 跳过全部语义检查
+  （src 里的类型错误/未使用变量不会被 tsc 报出，只有 eslint 在报）。
+
 ## 部署 webapp 镜像并验证
 
 ```bash
 # 在包含目标修复的 checkout 里先完成上面的全量重建，然后在仓库根目录：
 docker build -f docker/Dockerfile.webapp -t supersonicbi/supersonic-webapp:<tag> .
-cd <部署目录>/docker && docker compose up -d supersonic_webapp      # 只替换前端容器
+cd <部署目录>/docker && docker compose up -d --no-deps supersonic_webapp   # 只替换前端容器
 curl -s http://localhost:9080/webapp/build-info.json | head          # 核对 gitCommit 与预期一致
-node scripts/e2e/run-e2e.js                                          # 浏览器端到端验收（Node >= 22.18）
+cd scripts/e2e && npx playwright test                                 # 浏览器端到端验收（@playwright/test，见 e2e-spec.md）
 ```
 
 ## issue #46 复盘：为什么 #36 的修复「在线上是死代码」
