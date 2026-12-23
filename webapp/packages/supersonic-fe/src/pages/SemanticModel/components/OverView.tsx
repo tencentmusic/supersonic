@@ -16,4 +16,4 @@ const OverView: React.FC<Props> = ({ modelList, disabledEdit = false, onModelCha
   );
 };
 
-export default OverView
+export default OverView;

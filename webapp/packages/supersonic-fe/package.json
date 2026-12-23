@@ -20,13 +20,14 @@
     "gh-pages": "gh-pages -d dist",
     "i18n-remove": "pro i18n-remove --locale=zh-CN --write",
     "postinstall": "max setup",
-    "lint": "max g tmp && npm run lint:js && npm run lint:style && npm run lint:prettier",
+    "lint": "npm run lint:js && npm run lint:style && npm run lint:prettier",
     "lint-staged": "lint-staged",
     "lint-staged:js": "eslint --ext .js,.jsx,.ts,.tsx ",
-    "lint:fix": "eslint --fix --cache --ext .js,.jsx,.ts,.tsx --format=pretty ./src && npm run lint:style",
-    "lint:js": "eslint --cache --ext .js,.jsx,.ts,.tsx --format=pretty ./src",
+    "lint:fix": "eslint --fix --cache --ext .js,.jsx,.ts,.tsx --format=pretty ./src && npm run lint:style:fix",
     "lint:prettier": "prettier --check \"src/**/*\" --end-of-line auto",
-    "lint:style": "stylelint --fix \"src/**/*.less\" --syntax less",
+    "lint:js": "eslint --cache --ext .js,.jsx,.ts,.tsx --format=pretty ./src",
+    "lint:style": "stylelint \"src/**/*.less\"",
+    "lint:style:fix": "stylelint --fix \"src/**/*.less\"",
     "precommit": "lint-staged",
     "prettier": "prettier -c --write \"src/**/*\"",
     "start": "npm run start:osdev",
@@ -40,7 +41,7 @@
     "test": "max test",
     "test:all": "node ./tests/run-tests.js",
     "test:component": "max test ./src/components",
-    "tsc": "tsc --noEmit"
+    "tsc": "max setup && node node_modules/typescript5/bin/tsc --noEmit"
   },
   "lint-staged": {
     "**/*.less": "stylelint --syntax less",
@@ -128,8 +129,9 @@
     "prettier": "^2.3.1",
     "pro-download": "1.0.1",
     "puppeteer-core": "^5.0.0",
-    "stylelint": "^13.0.0",
+    "stylelint": "^15.11.0",
     "typescript": "^4.0.3",
+    "typescript5": "npm:typescript@5.4.5",
     "umi-presets-pro": "2.0.2"
   },
   "engines": {

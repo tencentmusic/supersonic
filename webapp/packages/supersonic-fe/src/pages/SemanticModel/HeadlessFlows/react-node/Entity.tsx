@@ -1,32 +1,32 @@
-import React from 'react'
-import type { NsGraph } from '@antv/xflow'
-import type { EntityCanvasModel, EntityProperty } from '../interface'
-import { BarsOutlined, DeleteOutlined } from '@ant-design/icons'
-import { EntityType } from '../const'
+import React from 'react';
+import type { NsGraph } from '@antv/xflow';
+import type { EntityCanvasModel, EntityProperty } from '../interface';
+import { BarsOutlined, DeleteOutlined } from '@ant-design/icons';
+import { EntityType } from '../const';
 
-import './Entity.less'
+import './Entity.less';
 
 interface OwnProps {
-  deleteNode: Function
+  deleteNode: Function;
 }
 
-type Props = OwnProps & NsGraph.IReactNodeProps
+type Props = OwnProps & NsGraph.IReactNodeProps;
 
 const Entity = (props: Props) => {
-  const entity: EntityCanvasModel = props?.data
+  const entity: EntityCanvasModel = props?.data;
 
   const getCls = () => {
     if (entity?.entityType === EntityType.FACT) {
-      return 'fact'
+      return 'fact';
     }
     if (entity?.entityType === EntityType.DIM) {
-      return 'dim'
+      return 'dim';
     }
     if (entity?.entityType === EntityType.OTHER) {
-      return 'other'
+      return 'other';
     }
-    return ''
-  }
+    return '';
+  };
   return (
     <div className={`entity-container ${getCls()}`}>
       <div className={`content ${getCls()}`}>
@@ -50,12 +50,12 @@ const Entity = (props: Props) => {
                 </div>
                 <div className="type">{property.propertyType}</div>
               </div>
-            )
+            );
           })}
         </div>
       </div>
     </div>
-  )
-}
+  );
+};
 
-export default Entity
+export default Entity;

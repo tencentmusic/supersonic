@@ -21,7 +21,7 @@ declare global {
       staffName: string | undefined;
       orgName: string;
       access?: 'user' | 'guest' | 'admin';
-      name?:string;
+      name?: string;
     };
 
     export interface UserItem {
