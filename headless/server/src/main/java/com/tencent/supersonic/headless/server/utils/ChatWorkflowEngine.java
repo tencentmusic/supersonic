@@ -55,7 +55,15 @@ public class ChatWorkflowEngine {
                     performParsing(queryCtx);
                     if (queryCtx.getCandidateQueries().isEmpty()) {
                         parseResult.setState(ParseResp.ParseState.FAILED);
-                        parseResult.setErrorMsg("No semantic queries can be parsed out.");
+                        // 优先保留解析器写入的具体原因；其次是大模型调用失败的原因（issue #53：超时/网络异常不再被泛化文案覆盖）；最后才用泛化文案
+                        if (StringUtils.isBlank(parseResult.getErrorMsg())
+                                && StringUtils.isNotBlank(queryCtx.getLlmErrorMsg())) {
+                            parseResult.setErrorMsg(queryCtx.getLlmErrorMsg());
+                            parseResult.setErrorType(ParseResp.ErrorType.LLM_CALL_FAILED);
+                        }
+                        if (StringUtils.isBlank(parseResult.getErrorMsg())) {
+                            parseResult.setErrorMsg("No semantic queries can be parsed out.");
+                        }
                         queryCtx.setChatWorkflowState(ChatWorkflowState.FINISHED);
                     } else {
                         List<SemanticParseInfo> parseInfos = queryCtx.getCandidateQueries().stream()

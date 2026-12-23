@@ -134,6 +134,8 @@ CREATE TABLE IF NOT EXISTS `s2_chat_query`
     `feedback`        varchar(1024)       DEFAULT '',
     `similar_queries` varchar(1024)       DEFAULT '',
     `parse_time_cost` varchar(1024)       DEFAULT '',
+    `parse_state`     varchar(20)          DEFAULT NULL COMMENT '解析终态 PENDING/COMPLETED/FAILED',
+    `parse_error_msg` varchar(2000)        DEFAULT NULL COMMENT '解析失败原因（parse_state=FAILED 时写入）',
     PRIMARY KEY (`question_id`)
     ) ENGINE = InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
