@@ -2,14 +2,20 @@
   "name": "supersonic-e2e",
   "version": "1.0.0",
   "private": true,
-  "description": "ChatBI E2E 截图验收（Playwright 可执行走查，issue #39）",
-  "type": "module",
+  "description": "ChatBI E2E 验收（@playwright/test 标准形态：playwright.config.ts + e2e/*.spec.ts，issue #39）",
   "scripts": {
-    "e2e": "node run-e2e.js",
-    "walkthrough": "node e2e.ts",
-    "install-browser": "npx playwright install chromium"
+    "test": "playwright test",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui",
+    "test:e2e:debug": "playwright test --debug",
+    "test:e2e:report": "playwright show-report",
+    "typecheck": "tsc --noEmit",
+    "install-browser": "playwright install chromium"
   },
-  "dependencies": {
-    "playwright": "^1.49.0"
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^24.19.5",
+    "dotenv": "^17.4.2",
+    "typescript": "^5.9.3"
   }
 }
