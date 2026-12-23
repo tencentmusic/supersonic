@@ -6,6 +6,8 @@ settings:
 
 importers:
 
+  .: {}
+
   packages/chat-sdk:
     dependencies:
       '@ant-design/icons':
@@ -375,9 +377,6 @@ importers:
       echarts-for-react:
         specifier: ^3.0.1
         version: 3.0.2(echarts@5.5.0)(react@18.3.1)
-      eslint-config-tencent:
-        specifier: ^1.0.4
-        version: 1.0.4(@babel/core@7.24.5)(@typescript-eslint/eslint-plugin@5.62.0)(@typescript-eslint/parser@5.62.0)(eslint-plugin-prettier@4.2.1)(eslint@7.32.0)(prettier@2.8.8)
       jsencrypt:
         specifier: ^3.0.1
         version: 3.3.2
@@ -497,14 +496,11 @@ importers:
         specifier: ^1.0.1
         version: 1.0.2
       eslint:
-        specifier: ^7.1.0
-        version: 7.32.0
-      eslint-plugin-chalk:
-        specifier: ^1.0.0
-        version: 1.0.0(eslint@7.32.0)
+        specifier: ^8.57.0
+        version: 8.57.0
       eslint-plugin-import:
         specifier: ^2.27.5
-        version: 2.29.1(@typescript-eslint/parser@5.62.0)(eslint@7.32.0)
+        version: 2.29.1(@typescript-eslint/parser@5.62.0)(eslint@8.57.0)
       express:
         specifier: ^4.17.1
         version: 4.19.2

@@ -1,5 +1,14 @@
 {
-	"dependencies": {
-		"supersonic-chat-sdk": "link:packages/chat-sdk"
-	}
+  "name": "supersonic-webapp",
+  "private": true,
+  "packageManager": "pnpm@9.15.9",
+  "scripts": {
+    "build": "node scripts/build-webapp.mjs prod --skip-install",
+    "build:all": "node scripts/build-webapp.mjs prod",
+    "build:sdk": "pnpm --filter supersonic-chat-sdk build",
+    "build:fe": "pnpm --filter supersonic-fe build:os-local",
+    "dev": "node scripts/build-webapp.mjs dev",
+    "verify:bundle": "node scripts/verify-bundle.mjs",
+    "check:bat": "node scripts/check-bat-scripts.mjs"
+  }
 }

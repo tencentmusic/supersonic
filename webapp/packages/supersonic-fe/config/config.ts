@@ -2,6 +2,7 @@
 import { defineConfig } from '@umijs/max';
 import path from 'path';
 import defaultSettings, { publicPath, basePath } from './defaultSettings';
+import { BuildInfoPlugin } from './buildInfoPlugin';
 import proxy from './proxy';
 import routes from './routes';
 import dayjs from 'dayjs';
@@ -161,7 +162,17 @@ export default defineConfig({
   requestRecord: {},
   exportStatic: {},
   alias: {
+    // supersonic-fe 直接消费 chat-sdk 源码（workspace 源码直引），不经过 chat-sdk/dist；
+    // chat-sdk 源码改动只要在本次构建的目录里就会进 bundle（issue #46）。
     'supersonic-chat-sdk': path.resolve(__dirname, '../../chat-sdk/src/'),
   },
   // esbuildMinifyIIFE: true,
+  chainWebpack(memo) {
+    // 产物清单：把打进 bundle 的 chat-sdk 源码模块及其 sha256 写到 build-info.json，
+    // 供 webapp/scripts/verify-bundle.mjs 核对产物是否新鲜。
+    memo
+      .plugin('supersonic-build-info')
+      .use(BuildInfoPlugin, [{ gitDir: path.resolve(__dirname, '../../../..') }]);
+    return memo;
+  },
 });
