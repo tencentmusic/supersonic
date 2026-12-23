@@ -200,6 +200,21 @@ public final class McpToolCatalog {
                         Map.of("type", "array", "description", "可选，表名数组；缺省同步全部表",
                                 "items", Map.of("type", "string"))),
                         List.of("databaseId"))));
+        tools.add(new ToolDef("delete_table_schema",
+                "删除已同步的表结构记录（sync_table_schemas 同步产生的本地记录，id 见 list_table_schemas）："
+                        + "仅删除同步记录本身，不影响数据源里的表，也不影响已基于该表创建的模型。"
+                        + "参数 {databaseId, schemaId} 直接删，或 {databaseId, table}（可加 db 区分同名表）"
+                        + "按表名定位后删，两者同时传入以 schemaId 为准。"
+                        + "返回 {status: deleted, schemaId, databaseId, db, table}；"
+                        + "记录不存在时返回 {status: not_found, message} 而非报错",
+                schema(mapOf("databaseId", DB_PROP, "schemaId",
+                        Map.of("type", "integer", "description",
+                                "可选，表结构记录 id（list_table_schemas 返回的 id）"),
+                        "table",
+                        Map.of("type", "string", "description",
+                                "可选，表名；与 schemaId 二选一，同时传入时以 schemaId 为准"),
+                        "db", Map.of("type", "string", "description", "可选，库名；按表名删除且同名表分布多库时用于区分")),
+                        List.of("databaseId"))));
         tools.add(new ToolDef("list_domains",
                 "列出主题域（id、名称、英文名、描述、父级、完整路径），可按关键词模糊过滤名称/英文名/描述；主题域是全局语义分组，不受数据源绑定限制", schema(
                         mapOf("keyword",

@@ -78,10 +78,10 @@ public class McpServerTest extends BaseApplication {
             "delete_metric", "update_metric_status", "create_dimension", "update_dimension",
             "delete_dimension", "update_dimension_status", "create_model_relation",
             "update_model_relation", "delete_model_relation", "list_table_schemas",
-            "get_table_schema", "sync_table_schemas", "list_domains", "create_domain",
-            "update_domain", "list_datasets", "create_dataset", "update_dataset",
-            "delete_dataset", "list_agents", "create_agent", "update_agent",
-            "update_agent_status", "bind_agent_datasets", "delete_agent");
+            "get_table_schema", "sync_table_schemas", "delete_table_schema", "list_domains",
+            "create_domain", "update_domain", "list_datasets", "create_dataset", "update_dataset",
+            "delete_dataset", "list_agents", "create_agent", "update_agent", "update_agent_status",
+            "bind_agent_datasets", "delete_agent");
 
     @LocalServerPort
     private int port;
@@ -2557,6 +2557,112 @@ public class McpServerTest extends BaseApplication {
             List<Map<String, Object>> listedSchemas = parseList(textOf(listed));
             assertEquals(1, listedSchemas.size(), String.valueOf(listedSchemas));
             assertEquals(tableName, listedSchemas.get(0).get("tableName"));
+        }
+    }
+
+    /** issue #41：delete_table_schema 按 schemaId/按表名删除、不存在明确返回、作用域外拒绝。 */
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testDeleteTableSchemaTool() throws Exception {
+        DatabaseResp database = createTestDatabase();
+        DatabaseResp otherDatabase = createTestDatabase();
+        String token =
+                createToken("delete-schema-token", Collections.singletonList(database.getId()));
+        String otherToken = createToken("delete-schema-other-token",
+                Collections.singletonList(otherDatabase.getId()));
+        String tableA = "mcp_del_a_" + System.currentTimeMillis();
+        String tableB = "mcp_del_b_" + System.currentTimeMillis();
+        try (Connection connection = dataSource.getConnection();
+                Statement statement = connection.createStatement()) {
+            statement.execute("drop table if exists " + tableA);
+            statement.execute("create table " + tableA
+                    + " (id int comment '主键', name varchar(64) comment '名称')");
+            statement.execute("drop table if exists " + tableB);
+            statement.execute(
+                    "create table " + tableB + " (id int comment '主键', amount int comment '金额')");
+        }
+        cleanups.add(() -> {
+            try (Connection connection = dataSource.getConnection();
+                    Statement statement = connection.createStatement()) {
+                statement.execute("drop table if exists " + tableA);
+                statement.execute("drop table if exists " + tableB);
+            } catch (Exception ignored) {
+                // best effort cleanup
+            }
+        });
+
+        try (McpSyncClient client = streamableClient(token);
+                McpSyncClient otherClient = streamableClient(otherToken)) {
+            client.initialize();
+            otherClient.initialize();
+
+            // 先同步两张表，拿到 list_table_schemas 返回的 id
+            CallToolResult synced = callTool(client, "sync_table_schemas", Map.of("databaseId",
+                    database.getId(), "db", "semantic", "tables", List.of(tableA, tableB)));
+            assertFalse(isError(synced), textOf(synced));
+            CallToolResult listed =
+                    callTool(client, "list_table_schemas", Map.of("databaseId", database.getId()));
+            assertFalse(isError(listed), textOf(listed));
+            List<Map<String, Object>> schemaList = parseList(textOf(listed));
+            assertEquals(2, schemaList.size(), String.valueOf(schemaList));
+            Map<String, Object> summaryA =
+                    schemaList.stream().filter(entry -> tableA.equals(entry.get("tableName")))
+                            .findFirst().orElseThrow();
+            Long idA = ((Number) summaryA.get("id")).longValue();
+            assertNotNull(idA, "list_table_schemas 应返回同步记录 id");
+
+            // 负例：schemaId/table 都缺
+            CallToolResult missingArgs =
+                    callTool(client, "delete_table_schema", Map.of("databaseId", database.getId()));
+            assertTrue(isError(missingArgs), textOf(missingArgs));
+            assertTrue(textOf(missingArgs).contains("schemaId"), textOf(missingArgs));
+
+            // 负例：作用域外 —— token 只绑定 otherDatabase，删 database 的记录被拒
+            CallToolResult forbidden = callTool(otherClient, "delete_table_schema",
+                    Map.of("databaseId", otherDatabase.getId(), "schemaId", idA));
+            assertTrue(isError(forbidden), textOf(forbidden));
+            assertTrue(textOf(forbidden).contains("未授权"), textOf(forbidden));
+            CallToolResult stillListed = callTool(client, "list_table_schemas",
+                    Map.of("databaseId", database.getId(), "keyword", tableA));
+            assertEquals(1, parseList(textOf(stillListed)).size(), "被拒后记录不应被删除");
+
+            // 正例：按 schemaId 删除 tableA，删除后 list_table_schemas 不再列出
+            CallToolResult deletedById = callTool(client, "delete_table_schema",
+                    Map.of("databaseId", database.getId(), "schemaId", idA));
+            assertFalse(isError(deletedById), textOf(deletedById));
+            Map<String, Object> deletedJson = parseObject(textOf(deletedById));
+            assertEquals("deleted", deletedJson.get("status"));
+            assertEquals(tableA, deletedJson.get("table"));
+            assertEquals(idA, ((Number) deletedJson.get("schemaId")).longValue());
+            CallToolResult afterDelete = callTool(client, "list_table_schemas",
+                    Map.of("databaseId", database.getId(), "keyword", tableA));
+            assertTrue(parseList(textOf(afterDelete)).isEmpty(),
+                    "删除后不应再列出: " + textOf(afterDelete));
+
+            // 正例：按表名删除 tableB
+            CallToolResult deletedByTable = callTool(client, "delete_table_schema",
+                    Map.of("databaseId", database.getId(), "table", tableB));
+            assertFalse(isError(deletedByTable), textOf(deletedByTable));
+            Map<String, Object> byTableJson = parseObject(textOf(deletedByTable));
+            assertEquals("deleted", byTableJson.get("status"));
+            assertEquals(tableB, byTableJson.get("table"));
+            assertNotNull(byTableJson.get("schemaId"));
+            CallToolResult afterDeleteByTable =
+                    callTool(client, "list_table_schemas", Map.of("databaseId", database.getId()));
+            assertTrue(parseList(textOf(afterDeleteByTable)).isEmpty(),
+                    "两张记录都应已删除: " + textOf(afterDeleteByTable));
+
+            // 不存在的 id / 表名：明确 not_found 结果而非报错、也非静默
+            CallToolResult missingId = callTool(client, "delete_table_schema",
+                    Map.of("databaseId", database.getId(), "schemaId", 987654321L));
+            assertFalse(isError(missingId), textOf(missingId));
+            Map<String, Object> missingIdJson = parseObject(textOf(missingId));
+            assertEquals("not_found", missingIdJson.get("status"));
+            assertNotNull(missingIdJson.get("message"));
+            CallToolResult missingTable = callTool(client, "delete_table_schema",
+                    Map.of("databaseId", database.getId(), "table", "ghost_table_missing"));
+            assertFalse(isError(missingTable), textOf(missingTable));
+            assertEquals("not_found", parseObject(textOf(missingTable)).get("status"));
         }
     }
 
