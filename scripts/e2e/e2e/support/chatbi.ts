@@ -1,5 +1,5 @@
 /**
- * ChatBI 走查的页面动作与接口解析（auth.setup.ts 与 chatbi.spec.ts 共用）。
+ * ChatBI 走查的页面动作、接口解析与图表读取（auth.setup.ts 与 chatbi.spec.ts 共用）。
  */
 import { writeFile } from "node:fs/promises";
 import { expect, type Locator, type Page, type Response, type TestInfo } from "@playwright/test";
@@ -147,9 +147,85 @@ export async function screenshot(testInfo: TestInfo, page: Page, name: string): 
   await testInfo.attach(name, { path, contentType: "image/png" });
 }
 
+/** JSON 落盘为用例输出目录下的附件并挂到报告。 */
+export async function attachJson(testInfo: TestInfo, name: string, data: unknown): Promise<void> {
+  const path = testInfo.outputPath(name);
+  await writeFile(path, JSON.stringify(data, null, 2), "utf-8");
+  await testInfo.attach(name, { path, contentType: "application/json" });
+}
+
 /** 结果行落盘为用例输出目录下的 JSON 并附加到报告，便于事后核对 LLM 解析的非确定性。 */
 export async function attachRows(testInfo: TestInfo, name: string, rows: Record<string, unknown>[]): Promise<void> {
-  const path = testInfo.outputPath(name);
-  await writeFile(path, JSON.stringify(rows, null, 2), "utf-8");
-  await testInfo.attach(name, { path, contentType: "application/json" });
+  await attachJson(testInfo, name, rows);
+}
+
+/** 折线图的 ECharts option 摘要（#36 回归断言用）。 */
+export interface TrendChartShape {
+  seriesCount: number;
+  seriesNames: string[];
+  xAxisData: unknown[];
+  legend: unknown;
+}
+
+/**
+ * 读取页面上最后一个 ECharts 实例的 `getOption()`。
+ *
+ * echarts 的实例注册表在模块内部、页面上拿不到；但 MetricTrendChart 用 useRef 持有实例，
+ * 所以从带 `_echarts_instance_` 属性的图表容器沿 React Fiber 向上，找到持有该实例的 useRef。
+ * 图表未渲染或不是 React 挂载时返回 null。
+ */
+export async function readEChartsOption(page: Page): Promise<Record<string, any> | null> {
+  return page.evaluate(() => {
+    const containers = Array.from(document.querySelectorAll("[_echarts_instance_]"));
+    const el = containers[containers.length - 1] as (HTMLElement & Record<string, any>) | undefined;
+    if (!el) {
+      return null;
+    }
+    const fiberKey = Object.keys(el).find((key) => key.startsWith("__reactFiber$"));
+    if (!fiberKey) {
+      return null;
+    }
+    const isECharts = (value: unknown): value is { getOption: () => Record<string, any> } =>
+      Boolean(value) && typeof value === "object" && typeof (value as { getOption?: unknown }).getOption === "function";
+
+    let fiber: any = el[fiberKey];
+    let depth = 0;
+    while (fiber && depth < 200) {
+      // 函数组件：hooks 链表，useRef 的 memoizedState 是 { current } 形态的 ref 对象
+      let hook: any = fiber.memoizedState;
+      let index = 0;
+      while (hook && typeof hook === "object" && "memoizedState" in hook && index < 200) {
+        const ref: any = hook.memoizedState;
+        if (ref && typeof ref === "object" && "current" in ref && isECharts(ref.current)) {
+          return ref.current.getOption();
+        }
+        hook = hook.next;
+        index += 1;
+      }
+      // 类组件实例上的字段
+      const instance: any = fiber.stateNode;
+      if (instance && typeof instance === "object") {
+        for (const value of Object.values(instance)) {
+          if (isECharts(value)) {
+            return value.getOption();
+          }
+        }
+      }
+      fiber = fiber.return;
+      depth += 1;
+    }
+    return null;
+  });
+}
+
+/** 把 ECharts option 压成 #36 回归断言需要的几个字段。 */
+export function trendChartShape(option: Record<string, any> | null): TrendChartShape {
+  const series: any[] = Array.isArray(option?.series) ? option.series : [];
+  const xAxisList: any[] = Array.isArray(option?.xAxis) ? option.xAxis : [];
+  return {
+    seriesCount: series.length,
+    seriesNames: series.map((item) => String(item?.name ?? "")),
+    xAxisData: Array.isArray(xAxisList[0]?.data) ? xAxisList[0].data : [],
+    legend: option?.legend ?? null,
+  };
 }
