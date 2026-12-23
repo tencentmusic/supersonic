@@ -226,8 +226,10 @@ public class ModelConverter {
         return modelDescs;
     }
 
-    private static boolean isCreateDimension(Dimension dim) {
-        return dim.getIsCreateDimension() == 1 && StringUtils.isNotBlank(dim.getName());
+    public static boolean isCreateDimension(Dimension dim) {
+        // isCreateDimension 可能为 null（如 create_dimension 追加的内嵌条目经 builder 构造、未显式赋值）
+        return Integer.valueOf(1).equals(dim.getIsCreateDimension())
+                && StringUtils.isNotBlank(dim.getName());
     }
 
     private static boolean isCreateDimension(Identify identify) {

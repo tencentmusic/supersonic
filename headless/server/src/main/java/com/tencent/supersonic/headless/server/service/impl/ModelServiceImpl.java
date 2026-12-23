@@ -92,8 +92,7 @@ public class ModelServiceImpl implements ModelService {
         ModelDO modelDO = ModelConverter.convert(modelReq, user);
         modelRepository.createModel(modelDO);
         // create or update dimension
-        List<DimensionReq> dimensionReqs = ModelConverter.convertDimensionList(modelDO);
-        dimensionService.alterDimensionBatch(dimensionReqs, modelDO.getId(), user);
+        dimensionService.alterDimensionBatch(modelDO, user);
         // create or update metric
         List<MetricReq> metricReqs = ModelConverter.convertMetricList(modelDO);
         metricService.alterMetricBatch(metricReqs, modelDO.getId(), user);
@@ -129,9 +128,8 @@ public class ModelServiceImpl implements ModelService {
         ModelDO modelDO = modelRepository.getModelById(modelReq.getId());
         ModelConverter.convert(modelDO, modelReq, user);
         modelRepository.updateModel(modelDO);
-        // create or update dimension
-        List<DimensionReq> dimensionReqs = ModelConverter.convertDimensionList(modelDO);
-        dimensionService.alterDimensionBatch(dimensionReqs, modelDO.getId(), user);
+        // reconcile dimension rows with the embedded modelDetail (insert / update / delete)
+        dimensionService.alterDimensionBatch(modelDO, user);
         // create or update metric
         List<MetricReq> metricReqs = ModelConverter.convertMetricList(modelDO);
         metricService.alterMetricBatch(metricReqs, modelDO.getId(), user);

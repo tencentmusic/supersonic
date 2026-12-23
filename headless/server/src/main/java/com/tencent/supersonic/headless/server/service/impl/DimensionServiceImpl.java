@@ -10,6 +10,7 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Lists;
 import com.tencent.supersonic.common.pojo.DataEvent;
 import com.tencent.supersonic.common.pojo.DataItem;
+import com.tencent.supersonic.common.pojo.DimensionConstants;
 import com.tencent.supersonic.common.pojo.ModelRela;
 import com.tencent.supersonic.common.pojo.User;
 import com.tencent.supersonic.common.pojo.enums.EventType;
@@ -18,9 +19,13 @@ import com.tencent.supersonic.common.pojo.enums.TypeEnums;
 import com.tencent.supersonic.common.pojo.exception.InvalidArgumentException;
 import com.tencent.supersonic.common.util.JsonUtil;
 import com.tencent.supersonic.headless.api.pojo.DimValueMap;
+import com.tencent.supersonic.headless.api.pojo.Dimension;
+import com.tencent.supersonic.headless.api.pojo.Identify;
 import com.tencent.supersonic.headless.api.pojo.MetaFilter;
 import com.tencent.supersonic.headless.api.pojo.ModelDetail;
+import com.tencent.supersonic.headless.api.pojo.enums.DimensionType;
 import com.tencent.supersonic.headless.api.pojo.enums.ModelDefineType;
+import com.tencent.supersonic.headless.api.pojo.enums.SemanticType;
 import com.tencent.supersonic.headless.api.pojo.request.DimValueAliasReq;
 import com.tencent.supersonic.headless.api.pojo.request.DimensionReq;
 import com.tencent.supersonic.headless.api.pojo.request.MetaBatchReq;
@@ -31,6 +36,7 @@ import com.tencent.supersonic.headless.api.pojo.response.DimensionResp;
 import com.tencent.supersonic.headless.api.pojo.response.ModelResp;
 import com.tencent.supersonic.headless.api.pojo.response.SemanticQueryResp;
 import com.tencent.supersonic.headless.server.persistence.dataobject.DimensionDO;
+import com.tencent.supersonic.headless.server.persistence.dataobject.ModelDO;
 import com.tencent.supersonic.headless.server.persistence.mapper.DimensionDOMapper;
 import com.tencent.supersonic.headless.server.persistence.repository.DimensionRepository;
 import com.tencent.supersonic.headless.server.pojo.DimensionFilter;
@@ -43,6 +49,7 @@ import com.tencent.supersonic.headless.server.service.ModelRelaService;
 import com.tencent.supersonic.headless.server.service.ModelService;
 import com.tencent.supersonic.headless.server.utils.AliasGenerateHelper;
 import com.tencent.supersonic.headless.server.utils.DimensionConverter;
+import com.tencent.supersonic.headless.server.utils.ModelConverter;
 import com.tencent.supersonic.headless.server.utils.NameCheckUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -53,12 +60,17 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Service
@@ -108,28 +120,262 @@ public class DimensionServiceImpl extends ServiceImpl<DimensionDOMapper, Dimensi
         return DimensionConverter.convert2DimensionResp(dimensionDO);
     }
 
+    /**
+     * 按模型内嵌 modelDetail 对齐该模型的 s2_dimension 独立行（issue #38）。模型维度同时存在于内嵌 modelDetail 与 s2_dimension
+     * 行两处，此前只做「内嵌有、行无 → 插入」，走 update_model 的任何维度变更都不落到已存在的行上。
+     *
+     * <ul>
+     * <li>内嵌有、行有 → 匹配后原位同步可变字段（{@link #syncDimensionRow}）；
+     * <li>内嵌有、行无 → 插入（仅 isCreateDimension=1 的维度与主键/外键，保持原语义）；
+     * <li>内嵌已删、行有 → 逻辑删除（与 delete_dimension 同一路径，含事件与内嵌清理）。
+     * </ul>
+     */
     @Override
-    public void alterDimensionBatch(List<DimensionReq> dimensionReqs, Long modelId, User user)
-            throws Exception {
-        List<DimensionResp> dimensionResps = getDimensions(modelId);
-        // get all dimension in model, only use bizname, because name can be changed to everything
-        Map<String, DimensionResp> bizNameMap = dimensionResps.stream()
-                .collect(Collectors.toMap(DimensionResp::getBizName, a -> a, (k1, k2) -> k1));
+    public void alterDimensionBatch(ModelDO modelDO, User user) throws Exception {
+        Long modelId = modelDO.getId();
+        // 允许建行的内嵌条目：isCreateDimension=1 的维度 + 主键/外键
+        List<DimensionReq> dimensionsToCreate = ModelConverter.convertDimensionList(modelDO);
+        // 参与对齐的内嵌条目：上面这些 + 其余内嵌维度（isCreateDimension≠1，例如 create_dimension 追加的条目）。
+        // 后者不建行，但已有行要同步、也不能被当成「内嵌已删」
+        List<EmbeddedDimension> embeddedDimensions = loadEmbeddedDimensions(modelDO);
 
-        List<DimensionReq> dimensionToInsert = Lists.newArrayList();
+        DimensionFilter dimensionFilter = new DimensionFilter();
+        dimensionFilter.setModelIds(Lists.newArrayList(modelId));
+        List<DimensionDO> existingDimensions = dimensionRepository.getDimension(dimensionFilter);
 
-        // look for which dimension need to insert, update, delete
-        dimensionReqs.forEach(dimension -> {
-            if (!bizNameMap.containsKey(dimension.getBizName())) {
-                dimensionToInsert.add(dimension);
+        // 1) 内嵌有、行有：按 bizName → name → expr 匹配后原位同步
+        Map<Long, EmbeddedDimension> matched =
+                matchEmbeddedDimensions(embeddedDimensions, existingDimensions);
+        List<DimensionDO> changedDimensions = new ArrayList<>();
+        for (DimensionDO existing : existingDimensions) {
+            EmbeddedDimension embedded = matched.get(existing.getId());
+            if (embedded == null) {
+                continue;
             }
-        });
-
-        // insert
-        if (!CollectionUtils.isEmpty(dimensionToInsert)) {
-            createDimensionBatch(dimensionToInsert, user);
+            if (syncDimensionRow(existing, embedded)) {
+                existing.setUpdatedBy(user.getName());
+                existing.setUpdatedAt(new Date());
+                dimensionRepository.updateDimension(existing);
+                changedDimensions.add(existing);
+            }
+        }
+        // 与 update_dimension 同形：UPDATE 事件让词典/向量索引按新名刷新
+        if (!CollectionUtils.isEmpty(changedDimensions)) {
+            sendEventBatch(changedDimensions, EventType.UPDATE, user);
         }
 
+        // 2) 内嵌有、行无：插入（保持原行为）
+        Set<EmbeddedDimension> claimed = Collections.newSetFromMap(new IdentityHashMap<>());
+        claimed.addAll(matched.values());
+        Set<String> claimedBizNames = embeddedDimensions.stream().filter(claimed::contains)
+                .map(EmbeddedDimension::bizName).collect(Collectors.toSet());
+        List<DimensionReq> dimensionsToInsert = dimensionsToCreate.stream()
+                .filter(dimension -> !claimedBizNames.contains(dimension.getBizName()))
+                .collect(Collectors.toList());
+        if (!CollectionUtils.isEmpty(dimensionsToInsert)) {
+            createDimensionBatch(dimensionsToInsert, user);
+        }
+
+        // 3) 内嵌已删、行有：同步逻辑删除
+        List<Long> removedIds = existingDimensions.stream()
+                .filter(row -> !isReferencedByEmbedded(row, embeddedDimensions))
+                .map(DimensionDO::getId).collect(Collectors.toList());
+        if (!CollectionUtils.isEmpty(removedIds)) {
+            deleteDimensionBatch(removedIds, user);
+        }
+    }
+
+    /** 内嵌 modelDetail 里的一个维度条目（dimensions 元素或主键/外键），供对齐 s2_dimension 行用。 */
+    private record EmbeddedDimension(String name, String bizName, String expr, String type,
+            String description, String dateFormat) {}
+
+    /** 读取内嵌 modelDetail 中的全部维度条目与主键/外键，只要求 bizName 非空、不看 isCreateDimension。 */
+    private List<EmbeddedDimension> loadEmbeddedDimensions(ModelDO modelDO) {
+        List<EmbeddedDimension> result = new ArrayList<>();
+        ModelDetail modelDetail =
+                JSONObject.parseObject(modelDO.getModelDetail(), ModelDetail.class);
+        if (modelDetail == null) {
+            return result;
+        }
+        if (!CollectionUtils.isEmpty(modelDetail.getDimensions())) {
+            for (Dimension dimension : modelDetail.getDimensions()) {
+                if (StringUtils.isBlank(dimension.getBizName())) {
+                    continue;
+                }
+                result.add(new EmbeddedDimension(dimension.getName(), dimension.getBizName(),
+                        dimension.getExpr(),
+                        dimension.getType() == null ? null : dimension.getType().name(),
+                        dimension.getDescription(), dimension.getDateFormat()));
+            }
+        }
+        if (!CollectionUtils.isEmpty(modelDetail.getIdentifiers())) {
+            for (Identify identify : modelDetail.getIdentifiers()) {
+                if (StringUtils.isBlank(identify.getBizName())) {
+                    continue;
+                }
+                // 与 ModelConverter#convert(Identify, ModelDO) 同口径：expr 取 bizName
+                result.add(new EmbeddedDimension(identify.getName(), identify.getBizName(),
+                        identify.getBizName(),
+                        DimensionType.fromIdentify(identify.getType()).name(), null, null));
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 内嵌条目 ↔ 独立行匹配，返回 rowId → 内嵌条目。与 update_dimension 侧「新 bizName → 旧 bizName → 新 name → 旧 name → 新
+     * expr → 旧 expr」对称：内嵌是期望态、独立行是现状，同一比较同时覆盖新/旧两侧，故归并为 bizName → name → expr 三轮；逐轮进行是为了让 bizName
+     * 未改的条目先认领自己的行，改名条目再按 name/expr 认领，避免抢占。同轮多候选时优先 type 相同（如主键字段同时有主键维度行与分类维度行）。
+     */
+    private Map<Long, EmbeddedDimension> matchEmbeddedDimensions(
+            List<EmbeddedDimension> embeddedDimensions, List<DimensionDO> existingDimensions) {
+        Map<Long, EmbeddedDimension> matched = new LinkedHashMap<>();
+        Set<EmbeddedDimension> unmatchedEmbedded =
+                Collections.newSetFromMap(new IdentityHashMap<>());
+        unmatchedEmbedded.addAll(embeddedDimensions);
+        Set<Long> unmatchedRows = existingDimensions.stream().map(DimensionDO::getId)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        matchRound(embeddedDimensions, existingDimensions, unmatchedEmbedded, unmatchedRows,
+                matched, EmbeddedDimension::bizName, DimensionDO::getBizName);
+        matchRound(embeddedDimensions, existingDimensions, unmatchedEmbedded, unmatchedRows,
+                matched, EmbeddedDimension::name, DimensionDO::getName);
+        matchRound(embeddedDimensions, existingDimensions, unmatchedEmbedded, unmatchedRows,
+                matched, EmbeddedDimension::expr, DimensionDO::getExpr);
+        return matched;
+    }
+
+    private void matchRound(List<EmbeddedDimension> embeddedDimensions,
+            List<DimensionDO> existingDimensions, Set<EmbeddedDimension> unmatchedEmbedded,
+            Set<Long> unmatchedRows, Map<Long, EmbeddedDimension> matched,
+            Function<EmbeddedDimension, String> embeddedKey, Function<DimensionDO, String> rowKey) {
+        for (EmbeddedDimension embedded : embeddedDimensions) {
+            if (!unmatchedEmbedded.contains(embedded)) {
+                continue;
+            }
+            String key = embeddedKey.apply(embedded);
+            if (StringUtils.isBlank(key)) {
+                continue;
+            }
+            DimensionDO candidate = null;
+            for (DimensionDO existing : existingDimensions) {
+                if (!unmatchedRows.contains(existing.getId())
+                        || !key.equals(rowKey.apply(existing))) {
+                    continue;
+                }
+                if (candidate == null || (!Objects.equals(embedded.type(), candidate.getType())
+                        && Objects.equals(embedded.type(), existing.getType()))) {
+                    candidate = existing;
+                }
+            }
+            if (candidate != null) {
+                unmatchedEmbedded.remove(embedded);
+                unmatchedRows.remove(candidate.getId());
+                matched.put(candidate.getId(), embedded);
+            }
+        }
+    }
+
+    /** 独立行是否仍被任一内嵌条目引用（bizName / name / expr 任一相等即算）；都未引用即内嵌已删除该维度。 */
+    private boolean isReferencedByEmbedded(DimensionDO existing,
+            List<EmbeddedDimension> embeddedDimensions) {
+        return embeddedDimensions.stream()
+                .anyMatch(embedded -> sameNotBlank(embedded.bizName(), existing.getBizName())
+                        || sameNotBlank(embedded.name(), existing.getName())
+                        || sameNotBlank(embedded.expr(), existing.getExpr()));
+    }
+
+    private boolean sameNotBlank(String left, String right) {
+        return StringUtils.isNotBlank(left) && left.equals(right);
+    }
+
+    /**
+     * 用内嵌条目同步独立行的可变字段，字段集与 update_dimension 侧的内嵌原位同步（ModelService#syncDimensionToModelDetail）
+     * 对称：name/bizName/expr/type/description/dateFormat（存于 ext.time_format），semanticType 随 type 推导。
+     *
+     * <ul>
+     * <li>内嵌未携带的值不覆盖行上已有值：description 为空、非时间维度的 dateFormat 均跳过（模型表单不携带 description， 不能把维度页维护的描述冲掉）；
+     * <li>行独有的 alias/dimValueMaps/defaultValues/sensitiveLevel/dataType/typeParams 不触碰，两条更新通道互不回退；
+     * <li>expr 仅在内嵌显式给了非默认表达式、或行上本就是「默认取列」形态时同步：模型表单不携带 expr、服务端会补成 bizName，不能用它覆盖维度页维护的自定义表达式。
+     * </ul>
+     *
+     * @return 是否有字段变化
+     */
+    private boolean syncDimensionRow(DimensionDO row, EmbeddedDimension embedded) {
+        boolean changed = false;
+        boolean rowExprIsDefault =
+                StringUtils.isBlank(row.getExpr()) || row.getExpr().equals(row.getBizName());
+        boolean embeddedExprIsDefault =
+                StringUtils.isBlank(embedded.expr()) || embedded.expr().equals(embedded.bizName());
+        if (StringUtils.isNotBlank(embedded.name()) && !embedded.name().equals(row.getName())) {
+            row.setName(embedded.name());
+            changed = true;
+        }
+        if (StringUtils.isNotBlank(embedded.bizName())
+                && !embedded.bizName().equals(row.getBizName())) {
+            row.setBizName(embedded.bizName());
+            changed = true;
+        }
+        if (StringUtils.isNotBlank(embedded.expr()) && (!embeddedExprIsDefault || rowExprIsDefault)
+                && !embedded.expr().equals(row.getExpr())) {
+            row.setExpr(embedded.expr());
+            changed = true;
+        }
+        if (StringUtils.isNotBlank(embedded.type()) && !embedded.type().equals(row.getType())) {
+            row.setType(embedded.type());
+            changed = true;
+        }
+        String semanticType = isTimeType(embedded.type()) ? SemanticType.DATE.name()
+                : SemanticType.CATEGORY.name();
+        if (!semanticType.equals(row.getSemanticType())) {
+            row.setSemanticType(semanticType);
+            changed = true;
+        }
+        if (embedded.description() != null
+                && !embedded.description().equals(row.getDescription())) {
+            row.setDescription(embedded.description());
+            changed = true;
+        }
+        if (applyTimeFormat(row, embedded)) {
+            changed = true;
+        }
+        return changed;
+    }
+
+    /**
+     * 时间维度：把内嵌 dateFormat 写进行 ext.time_format（与建行时 ModelConverter#convert(Dimension, ModelDO) 同口径）。
+     */
+    private boolean applyTimeFormat(DimensionDO row, EmbeddedDimension embedded) {
+        if (!isTimeType(embedded.type()) || StringUtils.isBlank(embedded.dateFormat())) {
+            return false;
+        }
+        Map<String, Object> ext = parseExt(row.getExt());
+        if (ext == null || embedded.dateFormat()
+                .equals(ext.get(DimensionConstants.DIMENSION_TIME_FORMAT))) {
+            return false;
+        }
+        ext.put(DimensionConstants.DIMENSION_TIME_FORMAT, embedded.dateFormat());
+        row.setExt(JSONObject.toJSONString(ext));
+        return true;
+    }
+
+    private boolean isTimeType(String type) {
+        // DimensionType.isTimeDimension(String) 对 null 会 NPE，内嵌条目可能没有 type
+        return type != null && DimensionType.isTimeDimension(type);
+    }
+
+    /** 行 ext 解析为可写 Map；为空返回空 Map，解析失败（非 JSON 对象）返回 null 以跳过同步、不破坏原值。 */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> parseExt(String ext) {
+        if (StringUtils.isBlank(ext)) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            Map<String, Object> parsed = JSONObject.parseObject(ext, Map.class);
+            return parsed == null ? new LinkedHashMap<>() : new LinkedHashMap<>(parsed);
+        } catch (Exception e) {
+            log.warn("Failed to parse dimension ext, skip time format sync. ext={}", ext);
+            return null;
+        }
     }
 
     @Override
