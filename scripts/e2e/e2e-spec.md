@@ -63,7 +63,7 @@ npm run test:e2e                     # 等同 npx playwright test
 2. **新对话**：打开 `/webapp/chat/?agentId=<E2E_AGENT_ID>`，等输入框（`#chatInput`）就绪，断言 URL 带 agentId，点「新对话」，断言出现助理欢迎语（空会话）。截图 `02-empty-chat.png`。
 3. **Q1「哪位用户的消息最多？」**：发送后等待 `/api/chat/query/parse` 与 `/api/chat/query/execute`。断言：候选数 = 1（单候选直接执行）；`queryState=SUCCESS`；结果行 > 0 且命中用户 `E2E_Q1_USER`；该用户计数 ≥ `E2E_Q1_MIN_COUNT`；DOM 渲染出该用户。结果行落盘 `q1-rows.json`，截图 `03-q1-answer.png`。
    已知非确定性：LLM 偶发把本问解析成明细模式（queryType=DETAIL，结果只有用户列、没有计数），此时断言失败并在消息里给出结果列与 queryType；配置 `retries: 1`（CI 为 2）重试一次并记 trace，重试才通过的标为 flaky。
-4. **Q2「最近7天每天有多少会话？」**：断言：`queryState=SUCCESS`；按天聚合生效（结果 ≥2 行，每行含 `20xx-xx-xx` 日期且计数 >0，不再是原始时间戳明细）；折线图渲染（`canvas` 可见、图表类型显示「折线图」）。行数据附加为 `q2-rows.json`，截图 `04-q2-answer.png`。
+4. **Q2「最近7天每天有多少会话？」**：断言：`queryState=SUCCESS`；按天聚合生效（结果 ≥2 行，每行含 `20xx-xx-xx` 日期且计数 >0，不再是原始时间戳明细）；折线图渲染（`canvas` 可见、图表类型显示「折线图」）；图表形态为「日期在 X 轴、单指标单系列、无图例」——从 React Fiber 里的 useRef 读 ECharts `getOption()`（`readEChartsOption`），断言 `series` 恰 1 条、`xAxis[0].data` ≥2 个且全是日期、无图例（#36 回归：修复前日期被透视成系列、图例=日期、X 轴坍缩单点）。行数据附加为 `q2-rows.json`，图表形态附加为 `q2-chart-option.json`，截图 `04-q2-answer.png`。
 5. **执行方式**：三条用例 `serial`，共用同一页面；任一环失败后续跳过。整次运行退出码非 0 即不通过。
 
 ## 4. 多候选卡片验收（人工补充项）

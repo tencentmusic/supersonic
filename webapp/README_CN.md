@@ -1,3 +1,96 @@
-开发模式下执行命令：sh ./start-fe-dev.sh
+# supersonic webapp 前端工作区
 
-等任务启动完成后，在浏览器输入localhost:9000查看页面
+pnpm workspace，两个包：
+
+| 目录 | 包名（`pnpm --filter` 用这个名字） | 产物 |
+| --- | --- | --- |
+| `packages/chat-sdk` | `supersonic-chat-sdk` | `dist/index.es.js`（ESM，未压缩）+ 各目录 `.d.ts` |
+| `packages/supersonic-fe` | `supersonic-fe` | `supersonic-webapp/`（`RUN_TYPE=local`）或 `dist/` |
+
+> 包名是 `supersonic-chat-sdk`，不是 `chat-sdk`。`pnpm --filter chat-sdk build` 会打印
+> `No projects matched the filters` 并以 **exit 0** 结束——脚本里用它不会报错，但什么也没构建。
+
+工具链：Node 18.20.7 + pnpm 9.15.9（`package.json` 的 `packageManager` 字段；`start-fe-prod.sh` 用
+`npx -y pnpm@9.15.9` 固定版本，避免全局 pnpm 大版本不同导致 lockfile 被改写/依赖被重新解析）。
+
+## 构建链路：谁消费什么
+
+```
+packages/chat-sdk/src ──(umi alias: supersonic-chat-sdk → ../../chat-sdk/src)──┐
+                                                                           ▼
+                                                    supersonic-fe（max build）
+                                                                           │
+                                                           supersonic-webapp/  ← build-info.json 在这里
+                                                                           │
+                                     docker/Dockerfile.webapp COPY ──► nginx 镜像 supersonicbi/supersonic-webapp
+```
+
+1. **supersonic-fe 直接消费 chat-sdk 源码。** `packages/supersonic-fe/config/config.ts` 的
+   `alias['supersonic-chat-sdk']` 指向 `packages/chat-sdk/src/`，webpack 编译的是源码；
+   `chat-sdk/dist` **不是** supersonic-fe 的输入。chat-sdk 的源码改动只要在本次构建的目录里，就会进 bundle。
+2. **`chat-sdk/dist/index.es.js` 是给包外消费/核对用的**（`rollup/rollup.esm.config.mjs`，依赖 external、
+   不压缩不改名，所以可以直接 `grep` 函数名）。`dist/` 不入库，每个环境本地构建。
+3. **`build-info.json`**（`config/buildInfoPlugin.ts`）随 supersonic-fe 产物输出，记录打进 bundle 的每个
+   chat-sdk 源码文件的 sha256，以及构建时的 git commit。部署后访问 `/webapp/build-info.json` 即可知道
+   镜像是哪份源码打出来的。
+4. **`scripts/verify-bundle.mjs`** 用 `build-info.json` 和当前工作区源码逐文件比对，产物过期就让构建失败。
+
+## 全量重建
+
+```bash
+cd webapp
+sh ./start-fe-prod.sh        # assembly/bin/supersonic-build.sh 走的就是它
+```
+
+`start-fe-prod.sh` 等价于：
+
+```bash
+npx -y pnpm@9.15.9 install --frozen-lockfile          # 整个工作区装一次（不要用 pnpm link）
+npx -y pnpm@9.15.9 --filter supersonic-chat-sdk build  # → packages/chat-sdk/dist/index.es.js
+npx -y pnpm@9.15.9 --filter supersonic-fe build:os-local # → packages/supersonic-fe/supersonic-webapp/
+node scripts/verify-bundle.mjs                         # 产物必须是当前 chat-sdk 源码打的，否则失败
+tar -zcvf supersonic-webapp.tar.gz -C packages/supersonic-fe ./supersonic-webapp
+```
+
+开发模式不变：`sh ./start-fe-pnpm-workspace-dev.sh`（或 `start-fe-dev.sh`）。
+
+## 核对产物是否包含某次源码修复
+
+生产 bundle 经过压缩改名，**按标识符 grep（如 `grep buildTrendChartData umi.*.js`）永远是 0 命中**，
+不能据此判断产物新旧。用下面三种方法：
+
+```bash
+cd webapp
+# 1) chat-sdk ESM 产物（未压缩）：可以直接 grep 函数名
+grep -n buildTrendChartData packages/chat-sdk/dist/index.es.js
+
+# 2) supersonic-fe 产物：build-info.json 逐文件核对（新鲜度 + 必需模块）
+node scripts/verify-bundle.mjs \
+  --require-module src/utils/trendChartData.ts \
+  --sdk-symbol buildTrendChartData
+
+# 3) 压缩后的 bundle 用「结构特征」而不是标识符：属性名和字符串字面量不会被改名。
+#    #36 修复的特征：类目列选取排除时间列（修复前是 showType==="CATEGORY"}) 没有后面的 && 条件）
+grep -E 'showType==="CATEGORY"&&[A-Za-z_$][A-Za-z0-9_$]*\.bizName!==' packages/supersonic-fe/supersonic-webapp/umi.*.js
+```
+
+`verify-bundle.mjs` 其它选项：`--webapp-dir`、`--sdk-dist`、`--grep <regex>`（`--help` 查看全部）。
+
+## 部署 webapp 镜像并验证
+
+```bash
+# 在包含目标修复的 checkout 里先完成上面的全量重建，然后在仓库根目录：
+docker build -f docker/Dockerfile.webapp -t supersonicbi/supersonic-webapp:<tag> .
+cd <部署目录>/docker && docker compose up -d supersonic_webapp      # 只替换前端容器
+curl -s http://localhost:9080/webapp/build-info.json | head          # 核对 gitCommit 与预期一致
+node scripts/e2e/run-e2e.js                                          # 浏览器端到端验收（Node >= 22.18）
+```
+
+## issue #46 复盘：为什么 #36 的修复「在线上是死代码」
+
+- 线上 bundle 实际是 09:34 从 `dev@c61358654` 构建的，而 #36 的修复 09:37 才合入 `zt8989/mcp`——
+  构建源码本身不含修复，与 `chat-sdk/dist` 新旧无关。
+- 当时用来判断「产物陈旧」的依据 `grep buildTrendChartData` 命中 0，是压缩改名造成的假阴性。
+- 管道本身确有坑，已在本分支修掉：`pnpm --filter chat-sdk` 静默空匹配；根 `package.json` 残留的
+  `link:` 依赖让 `pnpm install --frozen-lockfile` 失败；`start-fe-prod.sh` 依赖 `pnpm link --global`；
+  构建结束没有任何产物新鲜度校验；镜像里没有「由哪份源码构建」的记录。
