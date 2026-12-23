@@ -280,4 +280,20 @@ class SqlReplaceFieldsTest extends SqlReplaceHelperTest {
                 + "AND (sys_imp_date >= '2024-10-22' AND sys_imp_date <= '2024-10-29')) SELECT AVG(__粉丝数__) "
                 + "FROM latest_data WHERE __row_num__ = 1", replaceSql);
     }
+
+    @Test
+    void testReplaceFieldsInNestedGroupByFunction() {
+        // issue #39: after time-granularity wrapping, GROUP BY holds a column nested inside
+        // FORMATDATETIME(CAST(...)); the name→bizName replacement must reach it, otherwise the
+        // rendered SQL references an unknown column (SELECT side already rewrote it)
+        String replaceSql = "SELECT FORMATDATETIME(CAST(数据日期 AS TIMESTAMP), 'yyyy-MM-dd'), sum(pv) "
+                + "FROM t_1 GROUP BY FORMATDATETIME(CAST(数据日期 AS TIMESTAMP), 'yyyy-MM-dd')";
+        replaceSql = SqlReplaceHelper.replaceFields(replaceSql, fieldToBizName);
+
+        Assert.assertFalse(replaceSql.contains("数据日期"));
+        Assert.assertTrue(replaceSql.contains(
+                "GROUP BY FORMATDATETIME(CAST(sys_imp_date AS TIMESTAMP), 'yyyy-MM-dd')"));
+        Assert.assertTrue(replaceSql
+                .contains("SELECT FORMATDATETIME(CAST(sys_imp_date AS TIMESTAMP), 'yyyy-MM-dd')"));
+    }
 }

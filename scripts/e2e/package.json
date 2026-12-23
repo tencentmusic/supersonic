@@ -1,0 +1,15 @@
+{
+  "name": "supersonic-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ChatBI E2E 截图验收（Playwright 可执行走查，issue #39）",
+  "type": "module",
+  "scripts": {
+    "e2e": "node run-e2e.js",
+    "walkthrough": "node e2e.ts",
+    "install-browser": "npx playwright install chromium"
+  },
+  "dependencies": {
+    "playwright": "^1.49.0"
+  }
+}

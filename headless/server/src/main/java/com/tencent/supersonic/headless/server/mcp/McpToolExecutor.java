@@ -139,6 +139,8 @@ public class McpToolExecutor {
                 return getTableSchema(safeArgs, context);
             case "sync_table_schemas":
                 return syncTableSchemas(safeArgs, context);
+            case "delete_table_schema":
+                return deleteTableSchema(safeArgs, context);
             case "list_domains":
                 return listDomains(safeArgs);
             case "create_domain":
@@ -720,6 +722,90 @@ public class McpToolExecutor {
             item.put("error", e.getMessage() == null ? e.toString() : e.getMessage());
         }
         return item;
+    }
+
+    /**
+     * delete_table_schema（issue #41）：复用 Controller DELETE /{id} 同款的
+     * DatasourceTableSchemaService.delete（内部已带 checkEditPermission 作用域校验，
+     * 对不存在记录静默返回）。仅删除已同步的表结构记录，不影响已基于该表创建的模型。 工具层负责 token 作用域校验，并把「记录不存在」转成明确的 not_found 结果。
+     */
+    private Object deleteTableSchema(Map<String, Object> args, McpTokenContext context) {
+        Long databaseId = requireDatabaseInScope(args, context);
+        Long schemaId = longValue(args.get("schemaId"));
+        String table = stringValue(args.get("table"));
+        String db = stringValue(args.get("db"));
+        if (schemaId == null && StringUtils.isBlank(table)) {
+            throw new InvalidArgumentException("缺少参数 schemaId 或 table（二选一）");
+        }
+        if (schemaId == null) {
+            schemaId = resolveSchemaIdByTable(databaseId, context, db, table.trim());
+            if (schemaId == null) {
+                return notFoundSchemaResult(null, databaseId, db, table.trim());
+            }
+        }
+        DatasourceTableSchemaResp schema;
+        try {
+            schema = tableSchemaService.detail(schemaId, mcpUser(context));
+        } catch (InvalidArgumentException e) {
+            // service.delete 对不存在的记录静默返回，这里转成明确的 not_found 结果
+            return notFoundSchemaResult(schemaId, databaseId, db, table);
+        }
+        if (!context.hasDatabase(schema.getDatabaseId())) {
+            throw new InvalidPermissionException("token 未授权访问数据源: " + schema.getDatabaseId());
+        }
+        if (!Objects.equals(schema.getDatabaseId(), databaseId)) {
+            throw new InvalidArgumentException(
+                    String.format("schemaId %d 属于数据源 %d，与传入 databaseId %d 不一致", schemaId,
+                            schema.getDatabaseId(), databaseId));
+        }
+        tableSchemaService.delete(schemaId, mcpUser(context));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("status", "deleted");
+        result.put("schemaId", schemaId);
+        result.put("databaseId", schema.getDatabaseId());
+        result.put("db", schema.getDb());
+        result.put("table", schema.getTableName());
+        return result;
+    }
+
+    /** 按表名定位同数据源下的表结构记录：精确匹配表名；同名表分布多库且未传 db 时报错列出候选。 */
+    private Long resolveSchemaIdByTable(Long databaseId, McpTokenContext context, String db,
+            String table) {
+        String dbFilter = StringUtils.isBlank(db) ? null : db.trim();
+        List<DatasourceTableSchemaResp> matches = tableSchemaService
+                .listScoped(context.getDatabaseIds(), databaseId, table).stream()
+                .filter(schema -> table.equalsIgnoreCase(schema.getTableName()))
+                .filter(schema -> dbFilter == null || dbFilter.equalsIgnoreCase(schema.getDb()))
+                .collect(Collectors.toList());
+        if (matches.size() == 1) {
+            return matches.get(0).getId();
+        }
+        if (matches.isEmpty()) {
+            return null;
+        }
+        String candidates = matches.stream().map(
+                schema -> String.format("{schemaId: %d, db: %s}", schema.getId(), schema.getDb()))
+                .collect(Collectors.joining(", "));
+        throw new InvalidArgumentException(
+                String.format("表 %s 在数据源 %d 下有多条表结构记录: %s；请传 schemaId 精确删除（或加 db 区分）", table,
+                        databaseId, candidates));
+    }
+
+    private Map<String, Object> notFoundSchemaResult(Long schemaId, Long databaseId, String db,
+            String table) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("status", "not_found");
+        if (schemaId != null) {
+            result.put("schemaId", schemaId);
+        }
+        result.put("databaseId", databaseId);
+        if (StringUtils.isNotBlank(table)) {
+            result.put("table", table);
+        }
+        result.put("message",
+                StringUtils.isNotBlank(table) ? String.format("表 %s 的表结构记录不存在（未同步或已删除）", table)
+                        : String.format("表结构记录不存在（未同步或已删除）: %s", schemaId));
+        return result;
     }
 
     private Object listDomains(Map<String, Object> args) {
