@@ -9,10 +9,16 @@ import com.tencent.supersonic.auth.api.authentication.pojo.UserWithPassword;
 import com.tencent.supersonic.auth.authentication.utils.TokenService;
 import com.tencent.supersonic.chat.server.service.AgentService;
 import com.tencent.supersonic.common.config.EmbeddingConfig;
+import com.tencent.supersonic.common.pojo.DimensionConstants;
 import com.tencent.supersonic.common.pojo.User;
 import com.tencent.supersonic.common.pojo.enums.FilterOperatorEnum;
+import com.tencent.supersonic.common.pojo.enums.StatusEnum;
 import com.tencent.supersonic.common.service.EmbeddingService;
 import com.tencent.supersonic.demo.S2VisitsDemo;
+import com.tencent.supersonic.headless.api.pojo.Dimension;
+import com.tencent.supersonic.headless.api.pojo.MetaFilter;
+import com.tencent.supersonic.headless.api.pojo.enums.DimensionType;
+import com.tencent.supersonic.headless.api.pojo.enums.SemanticType;
 import com.tencent.supersonic.headless.api.pojo.request.DatabaseReq;
 import com.tencent.supersonic.headless.api.pojo.response.DatabaseResp;
 import com.tencent.supersonic.headless.api.pojo.response.DatasourceMetadataResp;
@@ -52,6 +58,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.Statement;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -2843,6 +2850,222 @@ public class McpServerTest extends BaseApplication {
                             && name.equals(retrieval.getQuery()));
         } catch (Exception e) {
             return false;
+        }
+    }
+
+    /**
+     * issue #38：update_model 的维度变更必须落到 s2_dimension 已存在行（此前 alterDimensionBatch 仅判缺插入，走
+     * update_model 的改名对已存在行不生效）。 ① update_model 改内嵌维度名/描述/时间格式 → 行原位同步、id 不变；② 与 update_dimension
+     * 交替改名两轮后，getAllModelByDomainId 读到的内嵌与 s2_dimension 行字段完全一致；③ 行独有字段（alias）不被 update_model 冲掉；④
+     * 内嵌删除维度 → 行同步逻辑删除。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testUpdateModelSyncsExistingDimensionRows() throws Exception {
+        DatabaseResp database = createTestDatabase();
+        User admin = DataUtils.getUser();
+        String token =
+                createToken("model-dim-sync-token", Collections.singletonList(database.getId()));
+        try (McpSyncClient client = streamableClient(token)) {
+            client.initialize();
+            String suffix = String.valueOf(System.currentTimeMillis());
+            Map<String, Object> dimA = new LinkedHashMap<>();
+            dimA.put("name", "维度甲" + suffix);
+            dimA.put("bizName", "dim_a_" + suffix);
+            // 表达式维度，与主键列（user_name）及其他维度列区分开
+            dimA.put("expr", "lower(page)");
+            dimA.put("type", "categorical");
+            dimA.put("description", "描述甲");
+            dimA.put("isCreateDimension", 1);
+            Map<String, Object> dimB = new LinkedHashMap<>();
+            dimB.put("name", "维度乙" + suffix);
+            dimB.put("bizName", "dim_b_" + suffix);
+            dimB.put("expr", "page");
+            dimB.put("type", "categorical");
+            dimB.put("description", "描述乙");
+            dimB.put("isCreateDimension", 1);
+            Map<String, Object> dimT = new LinkedHashMap<>();
+            dimT.put("name", "日期维度" + suffix);
+            dimT.put("bizName", "dt_" + suffix);
+            dimT.put("expr", "imp_date");
+            dimT.put("type", "time");
+            dimT.put("description", "日期描述");
+            dimT.put("dateFormat", "yyyy-MM-dd");
+            dimT.put("isCreateDimension", 1);
+            Map<String, Object> modelDetail = new LinkedHashMap<>();
+            modelDetail.put("queryType", "sql_query");
+            modelDetail.put("sqlQuery",
+                    "select imp_date, user_name, page, 1 as pv from s2_pv_uv_statis");
+            modelDetail.put("dimensions", new ArrayList<>(List.of(dimA, dimB, dimT)));
+            modelDetail.put("identifiers",
+                    List.of(Map.of("name", "用户", "type", "primary", "bizName", "user_name")));
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("name", "MCP维度同步模型" + suffix);
+            payload.put("bizName", "mcp_dim_sync_model_" + suffix);
+            payload.put("modelDetail", modelDetail);
+            CallToolResult created = callTool(client, "create_model",
+                    Map.of("databaseId", database.getId(), "payload", payload));
+            assertFalse(isError(created), textOf(created));
+            Long modelId = createdId(created);
+            cleanups.add(
+                    () -> datasourceMetadataService.deleteModel(database.getId(), modelId, admin));
+            Long domainId = modelService.getModel(modelId).getDomainId();
+
+            DimensionResp rowA = dimensionService.getDimension("dim_a_" + suffix, modelId);
+            DimensionResp rowB = dimensionService.getDimension("dim_b_" + suffix, modelId);
+            DimensionResp rowT = dimensionService.getDimension("dt_" + suffix, modelId);
+            assertNotNull(rowA);
+            assertNotNull(rowB);
+            assertNotNull(rowT);
+            assertEquals("描述甲", rowA.getDescription());
+            assertEquals("yyyy-MM-dd", rowT.getExt().get(DimensionConstants.DIMENSION_TIME_FORMAT));
+            assertRepresentationsConsistent(domainId, modelId);
+
+            // ① update_model 改内嵌：改名 + 改描述 + 改时间格式，独立行原位同步（id 不变）
+            Map<String, Object> detail = modelDetailMap(modelId);
+            updateEmbeddedDimension(detail, "dim_a_" + suffix, "维度甲·模型改1", null, null, "模型改描述1");
+            updateEmbeddedDimension(detail, "dt_" + suffix, null, null, "yyyy-MM-dd HH:mm:ss",
+                    null);
+            updateModel(client, database.getId(), modelId, detail);
+            DimensionResp rowA1 = dimensionService.getDimension(rowA.getId());
+            assertEquals("维度甲·模型改1", rowA1.getName(), "update_model 改内嵌维度名应同步到 s2_dimension 已存在行");
+            assertEquals("模型改描述1", rowA1.getDescription());
+            DimensionResp rowT1 = dimensionService.getDimension(rowT.getId());
+            assertEquals("yyyy-MM-dd HH:mm:ss",
+                    rowT1.getExt().get(DimensionConstants.DIMENSION_TIME_FORMAT));
+            assertEquals(SemanticType.DATE.name(), rowT1.getSemanticType());
+            assertRepresentationsConsistent(domainId, modelId);
+
+            // ③ 行独有字段：经 update_dimension 维护的 alias，随后 update_model 改名不得冲掉
+            CallToolResult aliased =
+                    callTool(client, "update_dimension", Map.of("databaseId", database.getId(),
+                            "dimensionId", rowA.getId(), "changes", Map.of("alias", "别名甲")));
+            assertFalse(isError(aliased), textOf(aliased));
+            assertEquals("别名甲", dimensionService.getDimension(rowA.getId()).getAlias());
+
+            // ② 交替改名两轮：update_dimension（行侧）与 update_model（内嵌侧）轮流同时改 name+bizName，
+            // update_model 侧 bizName 与 name 同改时按 expr 认领原行（issue 的「bizName 同时被改」场景），每轮后两处表示都一致
+            String[] roundNames = {"维度甲·维度改0", "维度甲·模型改1", "维度甲·维度改2", "维度甲·模型改3"};
+            Long dimensionAId = rowA.getId();
+            for (int round = 0; round < roundNames.length; round++) {
+                String roundBizName = "dim_a_round_" + round + "_" + suffix;
+                if (round % 2 == 0) {
+                    CallToolResult renamed = callTool(client, "update_dimension",
+                            Map.of("databaseId", database.getId(), "dimensionId", dimensionAId,
+                                    "changes",
+                                    Map.of("name", roundNames[round], "bizName", roundBizName)));
+                    assertFalse(isError(renamed), textOf(renamed));
+                } else {
+                    Map<String, Object> latest = modelDetailMap(modelId);
+                    updateEmbeddedDimension(latest, "dim_a_round_" + (round - 1) + "_" + suffix,
+                            roundNames[round], roundBizName, null, null);
+                    updateModel(client, database.getId(), modelId, latest);
+                }
+                assertRepresentationsConsistent(domainId, modelId);
+                DimensionResp latestRow = dimensionService.getDimension(dimensionAId);
+                assertEquals(roundNames[round], latestRow.getName(), "第 " + round + " 轮改名后行名");
+                assertEquals("别名甲", latestRow.getAlias(), "update_model 不得冲掉行独有字段 alias");
+            }
+
+            // ④ 内嵌删除维度乙 → 独立行同步逻辑删除（status=3），其余维度不受影响
+            Map<String, Object> withoutB = modelDetailMap(modelId);
+            ((List<Map<String, Object>>) withoutB.get("dimensions"))
+                    .removeIf(dimension -> ("dim_b_" + suffix).equals(dimension.get("bizName")));
+            updateModel(client, database.getId(), modelId, withoutB);
+            assertNull(dimensionService.getDimension("dim_b_" + suffix, modelId),
+                    "内嵌删除的维度，其独立行应同步逻辑删除");
+            assertEquals(StatusEnum.DELETED.getCode().intValue(), dimensionStatus(rowB.getId()));
+            assertNotNull(dimensionService.getDimension(dimensionAId));
+            assertRepresentationsConsistent(domainId, modelId);
+        }
+    }
+
+    /** 经 MCP update_model 提交完整 modelDetail（等价于调用方「先读后改再提交」）。 */
+    private void updateModel(McpSyncClient client, Long databaseId, Long modelId,
+            Map<String, Object> modelDetail) {
+        CallToolResult result = callTool(client, "update_model", Map.of("databaseId", databaseId,
+                "modelId", modelId, "changes", Map.of("modelDetail", modelDetail)));
+        assertFalse(isError(result), textOf(result));
+    }
+
+    private Map<String, Object> modelDetailMap(Long modelId) {
+        return objectMapper.convertValue(modelService.getModel(modelId).getModelDetail(),
+                new TypeReference<Map<String, Object>>() {});
+    }
+
+    /** 在内嵌 modelDetail（Map 形态）里按 bizName 定位维度并改写字段，传 null 的字段不改。 */
+    private void updateEmbeddedDimension(Map<String, Object> modelDetail, String bizName,
+            String name, String newBizName, String dateFormat, String description) {
+        List<Map<String, Object>> dimensions =
+                (List<Map<String, Object>>) modelDetail.get("dimensions");
+        Map<String, Object> target = dimensions.stream()
+                .filter(dimension -> bizName.equals(dimension.get("bizName"))).findFirst()
+                .orElseThrow(() -> new IllegalStateException("内嵌维度不存在: " + bizName));
+        if (name != null) {
+            target.put("name", name);
+        }
+        if (newBizName != null) {
+            target.put("bizName", newBizName);
+        }
+        if (dateFormat != null) {
+            target.put("dateFormat", dateFormat);
+        }
+        if (description != null) {
+            target.put("description", description);
+        }
+    }
+
+    /**
+     * 两处表示一致性断言：经 getAllModelByDomainId 读到的内嵌维度与 s2_dimension 行按 bizName
+     * 一一对应，name/bizName/expr/type/ description/dateFormat(ext.time_format) 完全一致，主键/外键维度同样有行。
+     */
+    private void assertRepresentationsConsistent(Long domainId, Long modelId) {
+        ModelResp model = modelService.getAllModelByDomainIds(List.of(domainId)).stream()
+                .filter(item -> modelId.equals(item.getId())).findFirst()
+                .orElseThrow(() -> new IllegalStateException("模型不在主题域下: " + modelId));
+        MetaFilter metaFilter = new MetaFilter();
+        metaFilter.setModelIds(List.of(modelId));
+        List<DimensionResp> rows = dimensionService.getDimensions(metaFilter);
+        List<Dimension> embedded = model.getModelDetail().getDimensions();
+        for (Dimension dimension : embedded) {
+            DimensionResp row =
+                    rows.stream().filter(item -> dimension.getBizName().equals(item.getBizName()))
+                            .findFirst().orElse(null);
+            assertNotNull(row, "内嵌维度缺少独立行: " + dimension.getBizName());
+            String bizName = dimension.getBizName();
+            assertEquals(dimension.getName(), row.getName(), "name 不一致: " + bizName);
+            assertEquals(dimension.getBizName(), row.getBizName(), "bizName 不一致: " + bizName);
+            assertEquals(dimension.getExpr(), row.getExpr(), "expr 不一致: " + bizName);
+            assertEquals(dimension.getType(), row.getType(), "type 不一致: " + bizName);
+            if (dimension.getDescription() != null) {
+                assertEquals(dimension.getDescription(), row.getDescription(),
+                        "description 不一致: " + bizName);
+            }
+            if (DimensionType.isTimeDimension(dimension.getType())) {
+                assertEquals(dimension.getDateFormat(),
+                        row.getExt().get(DimensionConstants.DIMENSION_TIME_FORMAT),
+                        "dateFormat 不一致: " + bizName);
+            }
+        }
+        for (DimensionResp row : rows) {
+            assertTrue(
+                    embedded.stream()
+                            .anyMatch(dimension -> row.getBizName().equals(dimension.getBizName())),
+                    "独立行缺少内嵌条目: " + row.getBizName() + "，内嵌现有: "
+                            + embedded.stream()
+                                    .map(d -> d.getBizName() + "/" + d.getName() + "/isCreate="
+                                            + d.getIsCreateDimension())
+                                    .collect(Collectors.joining(", ")));
+        }
+    }
+
+    private int dimensionStatus(Long dimensionId) throws Exception {
+        try (Connection connection = dataSource.getConnection();
+                Statement statement = connection.createStatement();
+                ResultSet resultSet = statement.executeQuery(
+                        "select status from s2_dimension where id = " + dimensionId)) {
+            assertTrue(resultSet.next(), "维度行应存在: " + dimensionId);
+            return resultSet.getInt(1);
         }
     }
 }
