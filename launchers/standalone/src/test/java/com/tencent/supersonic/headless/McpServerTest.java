@@ -82,14 +82,19 @@ public class McpServerTest extends BaseApplication {
 
     private static final List<String> EXPECTED_TOOLS = List.of("list_datasources",
             "get_datasource_metadata", "preview_model_build", "create_model", "update_model",
-            "delete_model", "update_model_status", "create_metric", "update_metric",
-            "delete_metric", "update_metric_status", "create_dimension", "update_dimension",
-            "delete_dimension", "update_dimension_status", "create_model_relation",
+            "delete_model", "create_metric", "update_metric",
+            "delete_metric", "create_dimension", "update_dimension",
+            "delete_dimension", "create_model_relation",
             "update_model_relation", "delete_model_relation", "list_table_schemas",
             "get_table_schema", "sync_table_schemas", "delete_table_schema", "list_domains",
             "create_domain", "update_domain", "list_datasets", "create_dataset", "update_dataset",
             "delete_dataset", "list_chat_models", "list_agents", "create_agent", "update_agent",
-            "update_agent_status", "bind_agent_datasets", "delete_agent");
+            "delete_agent");
+
+    /** 方案 B（issue #61）：旧 update_*_status/bind_agent_datasets 已删除，不得再出现在 tools/list。 */
+    private static final List<String> REMOVED_TOOLS = List.of("update_model_status",
+            "update_metric_status", "update_dimension_status", "update_agent_status",
+            "bind_agent_datasets");
 
     @LocalServerPort
     private int port;
@@ -1146,32 +1151,32 @@ public class McpServerTest extends BaseApplication {
             Integer agentId = ((Number) created.get("id")).intValue();
             assertEquals(1, ((Number) created.get("status")).intValue());
 
-            // 下线 / 上线
-            CallToolResult offline = callTool(client, "update_agent_status",
+            // 下线 / 上线：status 已并入 update_agent（issue #61）
+            CallToolResult offline = callTool(client, "update_agent",
                     Map.of("agentId", agentId, "status", 0));
             assertFalse(isError(offline), textOf(offline));
             assertEquals(0, ((Number) parseObject(textOf(offline)).get("status")).intValue());
-            CallToolResult online = callTool(client, "update_agent_status",
+            CallToolResult online = callTool(client, "update_agent",
                     Map.of("agentId", agentId, "status", 1));
             assertFalse(isError(online), textOf(online));
             assertEquals(1, ((Number) parseObject(textOf(online)).get("status")).intValue());
 
-            // 非法 status / 缺 status / 未知 agentId
-            CallToolResult badStatus = callTool(client, "update_agent_status",
+            // 未传 status 保持原值；非法 status 报错；未知 agentId 报错
+            CallToolResult keepStatus = callTool(client, "update_agent",
+                    Map.of("agentId", agentId, "description", "保持上线状态"));
+            assertFalse(isError(keepStatus), textOf(keepStatus));
+            assertEquals(1, ((Number) parseObject(textOf(keepStatus)).get("status")).intValue());
+            CallToolResult badStatus = callTool(client, "update_agent",
                     Map.of("agentId", agentId, "status", 2));
             assertTrue(isError(badStatus));
             assertTrue(textOf(badStatus).contains("status"), textOf(badStatus));
-            CallToolResult missingStatus =
-                    callTool(client, "update_agent_status", Map.of("agentId", agentId));
-            assertTrue(isError(missingStatus));
-            assertTrue(textOf(missingStatus).contains("status"), textOf(missingStatus));
-            CallToolResult unknownStatus = callTool(client, "update_agent_status",
+            CallToolResult unknownStatus = callTool(client, "update_agent",
                     Map.of("agentId", 99999999, "status", 1));
             assertTrue(isError(unknownStatus));
             assertTrue(textOf(unknownStatus).contains("不存在"), textOf(unknownStatus));
 
-            // bind：改绑 + list 回读
-            CallToolResult bound = callTool(client, "bind_agent_datasets",
+            // bind 已并入 update_agent 的 datasetIds：改绑 + list 回读
+            CallToolResult bound = callTool(client, "update_agent",
                     Map.of("agentId", agentId, "datasetIds", List.of(2, 3)));
             assertFalse(isError(bound), textOf(bound));
             assertEquals(List.of(2L, 3L), longIds(parseObject(textOf(bound)).get("dataSetIds")));
@@ -1183,17 +1188,13 @@ public class McpServerTest extends BaseApplication {
             assertEquals(List.of(2L, 3L), longIds(listedAgents.get(0).get("dataSetIds")));
 
             // 空数组解绑
-            CallToolResult unbound = callTool(client, "bind_agent_datasets",
+            CallToolResult unbound = callTool(client, "update_agent",
                     Map.of("agentId", agentId, "datasetIds", List.of()));
             assertFalse(isError(unbound), textOf(unbound));
             assertTrue(longIds(parseObject(textOf(unbound)).get("dataSetIds")).isEmpty());
 
-            // 缺 datasetIds / 未知 agentId
-            CallToolResult missingIds =
-                    callTool(client, "bind_agent_datasets", Map.of("agentId", agentId));
-            assertTrue(isError(missingIds));
-            assertTrue(textOf(missingIds).contains("datasetIds"), textOf(missingIds));
-            CallToolResult unknownBind = callTool(client, "bind_agent_datasets",
+            // 未知 agentId 的绑定更新报错
+            CallToolResult unknownBind = callTool(client, "update_agent",
                     Map.of("agentId", 99999999, "datasetIds", List.of(1)));
             assertTrue(isError(unknownBind));
             assertTrue(textOf(unknownBind).contains("不存在"), textOf(unknownBind));
@@ -1398,6 +1399,8 @@ public class McpServerTest extends BaseApplication {
                 List<String> names = client.listTools().tools().stream().map(Tool::name)
                         .collect(Collectors.toList());
                 assertTrue(names.containsAll(EXPECTED_TOOLS), "missing tools: " + names);
+                assertTrue(Collections.disjoint(names, REMOVED_TOOLS),
+                        "旧 update_*_status/bind_agent_datasets 应已删除: " + names);
                 assertEquals(EXPECTED_TOOLS.size(), names.size());
                 toolNamesByTransport.add(String.join(",", names));
 
@@ -1468,7 +1471,7 @@ public class McpServerTest extends BaseApplication {
                 // 助理管理组写工具同样在两种传输上可用（创建→下线→删除）
                 Map<String, Object> createdAgent = createAgentViaMcp(client,
                         Map.of("name", "MCP传输助理" + suffix + index, "datasetIds", List.of(1)));
-                CallToolResult offlineResult = callTool(client, "update_agent_status",
+                CallToolResult offlineResult = callTool(client, "update_agent",
                         Map.of("agentId", createdAgent.get("id"), "status", 0));
                 assertFalse(isError(offlineResult), textOf(offlineResult));
                 assertEquals(0,
@@ -1524,10 +1527,21 @@ public class McpServerTest extends BaseApplication {
                                 .filter(model -> secondModelId.equals(model.getId())).findFirst()
                                 .orElseThrow().getDescription());
 
-                CallToolResult statusUpdate = callTool(client, "update_model_status",
-                        Map.of("databaseId", databaseId, "modelIds",
-                                Collections.singletonList(secondModelId), "status", "ONLINE"));
+                // status 已并入 update_model（issue #61）：顶层 status 与 changes.status 两种写法均生效
+                CallToolResult statusUpdate = callTool(client, "update_model",
+                        Map.of("databaseId", databaseId, "modelId", secondModelId, "status",
+                                "OFFLINE"));
                 assertFalse(isError(statusUpdate), textOf(statusUpdate));
+                CallToolResult statusBackOnline = callTool(client, "update_model",
+                        Map.of("databaseId", databaseId, "modelId", secondModelId, "changes",
+                                Map.of("description", "updated by mcp scope test", "status",
+                                        "ONLINE")));
+                assertFalse(isError(statusBackOnline), textOf(statusBackOnline));
+                Integer modelStatusAfter = datasourceMetadataService
+                        .getMetadata(databaseId, DataUtils.getUser()).getModels().stream()
+                        .filter(model -> secondModelId.equals(model.getId())).findFirst()
+                        .orElseThrow().getStatus();
+                assertEquals(StatusEnum.ONLINE.getCode(), modelStatusAfter, "changes.status 应生效");
 
                 // metrics and dimensions can be created under any model of the bound datasource
                 long suffix = System.currentTimeMillis();
@@ -1537,6 +1551,14 @@ public class McpServerTest extends BaseApplication {
                                         "expr", "pv", "defaultAgg", "SUM")));
                 assertFalse(isError(createdMetric), textOf(createdMetric));
                 Long metricId = createdId(createdMetric);
+                // status 已并入 update_metric（issue #61）
+                CallToolResult metricStatusUpdate = callTool(client, "update_metric",
+                        Map.of("databaseId", databaseId, "metricId", metricId, "status",
+                                "OFFLINE"));
+                assertFalse(isError(metricStatusUpdate), textOf(metricStatusUpdate));
+                Integer metricStatusAfter = metricService.getMetric(metricId).getStatus();
+                assertEquals(StatusEnum.OFFLINE.getCode(), metricStatusAfter,
+                        "update_metric 顶层 status 应生效");
                 CallToolResult deletedMetric = callTool(client, "delete_metric",
                         Map.of("databaseId", databaseId, "metricId", metricId));
                 assertFalse(isError(deletedMetric), textOf(deletedMetric));
@@ -1547,6 +1569,13 @@ public class McpServerTest extends BaseApplication {
                                         "expr", "department")));
                 assertFalse(isError(createdDimension), textOf(createdDimension));
                 Long dimensionId = createdId(createdDimension);
+                // status 已并入 update_dimension（issue #61），changes.status 写法同样生效
+                CallToolResult dimensionStatusUpdate = callTool(client, "update_dimension",
+                        Map.of("databaseId", databaseId, "dimensionId", dimensionId, "changes",
+                                Map.of("description", "mcp 维度描述", "status", "OFFLINE")));
+                assertFalse(isError(dimensionStatusUpdate), textOf(dimensionStatusUpdate));
+                assertEquals(StatusEnum.OFFLINE.getCode().intValue(),
+                        dimensionStatus(dimensionId), "update_dimension changes.status 应生效");
                 CallToolResult deletedDimension = callTool(client, "delete_dimension",
                         Map.of("databaseId", databaseId, "dimensionId", dimensionId));
                 assertFalse(isError(deletedDimension), textOf(deletedDimension));
@@ -1585,9 +1614,9 @@ public class McpServerTest extends BaseApplication {
                 assertTrue(isError(forbiddenUpdate));
                 assertTrue(textOf(forbiddenUpdate).contains("未授权"));
 
-                CallToolResult forbiddenStatus = callTool(otherClient, "update_model_status",
-                        Map.of("databaseId", databaseId, "modelIds",
-                                Collections.singletonList(secondModelId), "status", "OFFLINE"));
+                CallToolResult forbiddenStatus = callTool(otherClient, "update_model",
+                        Map.of("databaseId", databaseId, "modelId", secondModelId, "status",
+                                "OFFLINE"));
                 assertTrue(isError(forbiddenStatus));
                 assertTrue(textOf(forbiddenStatus).contains("未授权"));
 
