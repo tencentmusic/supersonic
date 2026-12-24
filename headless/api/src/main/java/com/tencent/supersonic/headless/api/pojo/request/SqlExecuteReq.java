@@ -22,12 +22,17 @@ public class SqlExecuteReq {
 
     private Integer limit = 1000;
 
+    /**
+     * Returns the cleaned raw SQL: leading/trailing newlines and trailing semicolon removed. The
+     * row-count cap is applied by the caller via DbAdaptor.wrapLimit, which is dialect-aware (e.g.
+     * Oracle has no MySQL-style LIMIT).
+     */
     public String getSql() {
         if (StringUtils.isNotBlank(sql)) {
             sql = sql.replaceAll("^[\\n]+|[\\n]+$", "");
             sql = StringUtils.removeEnd(sql, ";");
         }
 
-        return String.format(LIMIT_WRAPPER, sql, limit);
+        return sql;
     }
 }

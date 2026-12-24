@@ -189,7 +189,13 @@ public class DatabaseServiceImpl extends ServiceImpl<DatabaseDOMapper, DatabaseD
         String sql = sqlExecuteReq.getSql();
         sql = SqlVariableParseUtils.parse(sql, sqlExecuteReq.getSqlVariables(),
                 Lists.newArrayList());
-        return executeSql(sql, databaseResp);
+        return executeSql(wrapLimit(sql, databaseResp, sqlExecuteReq.getLimit()), databaseResp);
+    }
+
+    private String wrapLimit(String sql, DatabaseResp databaseResp, long limit) {
+        DbAdaptor engineAdaptor = DbAdaptorFactory.getEngineAdaptor(databaseResp.getType());
+        return Objects.nonNull(engineAdaptor) ? engineAdaptor.wrapLimit(sql, limit)
+                : String.format(SqlExecuteReq.LIMIT_WRAPPER, sql, limit);
     }
 
     @Override
@@ -303,8 +309,8 @@ public class DatabaseServiceImpl extends ServiceImpl<DatabaseDOMapper, DatabaseD
         if (sql.endsWith(";")) {
             sql = sql.substring(0, sql.length() - 1);
         }
-        String wrapSql = String.format("select * from (%s) a limit 1", sql);
         DatabaseResp databaseResp = getDatabase(id);
+        String wrapSql = wrapLimit(sql, databaseResp, 1);
         SemanticQueryResp semanticQueryResp = executeSql(wrapSql, databaseResp);
         List<DBColumn> dbColumns = Lists.newArrayList();
         for (QueryColumn queryColumn : semanticQueryResp.getColumns()) {
