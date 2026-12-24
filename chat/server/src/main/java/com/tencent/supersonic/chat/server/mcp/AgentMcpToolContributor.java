@@ -7,10 +7,13 @@ import com.tencent.supersonic.chat.server.agent.Agent;
 import com.tencent.supersonic.chat.server.agent.AgentToolType;
 import com.tencent.supersonic.chat.server.agent.DatasetTool;
 import com.tencent.supersonic.chat.server.service.AgentService;
+import com.tencent.supersonic.common.config.ChatModel;
 import com.tencent.supersonic.common.pojo.ChatApp;
+import com.tencent.supersonic.common.pojo.ChatModelConfig;
 import com.tencent.supersonic.common.pojo.User;
 import com.tencent.supersonic.common.pojo.enums.AuthType;
 import com.tencent.supersonic.common.pojo.exception.InvalidArgumentException;
+import com.tencent.supersonic.common.service.ChatModelService;
 import com.tencent.supersonic.headless.server.mcp.McpToolCatalog.ToolDef;
 import com.tencent.supersonic.headless.server.mcp.McpToolContributor;
 import com.tencent.supersonic.headless.server.mcp.McpToolHandler;
@@ -44,10 +47,13 @@ public class AgentMcpToolContributor implements McpToolContributor, McpToolHandl
     private static final int STATUS_OFFLINE = 0;
 
     private final AgentService agentService;
+    private final ChatModelService chatModelService;
     private final ObjectMapper objectMapper;
 
-    public AgentMcpToolContributor(AgentService agentService, ObjectMapper objectMapper) {
+    public AgentMcpToolContributor(AgentService agentService, ChatModelService chatModelService,
+            ObjectMapper objectMapper) {
         this.agentService = agentService;
+        this.chatModelService = chatModelService;
         this.objectMapper = objectMapper;
     }
 
@@ -83,7 +89,8 @@ public class AgentMcpToolContributor implements McpToolContributor, McpToolHandl
                                 "可选，绑定的数据集 ID 列表"),
                         "chatAppConfig",
                         Map.of("type", "object", "description",
-                                "可选，提示词配置对象：{app标识: {name?, prompt?, enable?, chatModelId?}}",
+                                "可选，提示词配置对象：{app标识: {name?, prompt?, enable?, chatModelId?}}；"
+                                        + "chatModelId 取值用 list_chat_models 查询",
                                 "additionalProperties", true),
                         "admins",
                         Map.of("type", "array", "items", Map.of("type", "string"), "description",
@@ -116,7 +123,8 @@ public class AgentMcpToolContributor implements McpToolContributor, McpToolHandl
                         Map.of("type", "array", "items", Map.of("type", "integer"), "description",
                                 "可选，绑定的数据集 ID 列表"),
                         "chatAppConfig",
-                        Map.of("type", "object", "description", "可选，提示词配置对象，按 app key 合并",
+                        Map.of("type", "object", "description",
+                                "可选，提示词配置对象，按 app key 合并；chatModelId 取值用 list_chat_models 查询",
                                 "additionalProperties", true),
                         "admins",
                         Map.of("type", "array", "items", Map.of("type", "string"), "description",
@@ -150,6 +158,12 @@ public class AgentMcpToolContributor implements McpToolContributor, McpToolHandl
                                 Map.of("type", "array", "items", Map.of("type", "integer"),
                                         "description", "数据集 ID 列表，空数组表示解绑")),
                                 List.of("agentId", "datasetIds"))));
+        tools.add(new ToolDef("list_chat_models",
+                "【助理管理】列出大模型（id、名称、描述、provider、modelName、isOpen），"
+                        + "用于 create_agent/update_agent 的 chatAppConfig 里填 chatModelId；"
+                        + "keyword 对名称与描述做大小写不敏感子串匹配；" + "只回非敏感字段，不含 apiKey 等秘钥配置",
+                schema(mapOf("keyword", Map.of("type", "string", "description", "可选，按名称或描述模糊过滤")),
+                        List.of())));
         tools.add(new ToolDef("delete_agent", "【助理管理】删除助理（删除后不可恢复）",
                 schema(mapOf("agentId", AGENT_ID_PROP), List.of("agentId"))));
         return tools;
@@ -162,6 +176,8 @@ public class AgentMcpToolContributor implements McpToolContributor, McpToolHandl
         switch (name) {
             case "list_agents":
                 return listAgents(safeArgs, context);
+            case "list_chat_models":
+                return listChatModels(safeArgs, context);
             case "create_agent":
                 return createAgent(safeArgs, context);
             case "update_agent":
@@ -200,6 +216,45 @@ public class AgentMcpToolContributor implements McpToolContributor, McpToolHandl
             result.add(agentListItem(agent));
         }
         return result;
+    }
+
+    private Object listChatModels(Map<String, Object> args, McpTokenContext context) {
+        String keyword = stringValue(args.get("keyword"));
+        String needle =
+                StringUtils.isBlank(keyword) ? null : keyword.trim().toLowerCase(Locale.ROOT);
+        List<ChatModel> models = new ArrayList<>(chatModelService.getChatModels(mcpUser(context)));
+        models.sort(Comparator.comparingLong(model -> model.getId() == null ? 0L : model.getId()));
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (ChatModel model : models) {
+            if (needle != null && !chatModelMatches(model, needle)) {
+                continue;
+            }
+            result.add(chatModelListItem(model));
+        }
+        return result;
+    }
+
+    /** 列表项白名单：id/name/description/provider/modelName/isOpen，绝不携带 config/apiKey。 */
+    private Map<String, Object> chatModelListItem(ChatModel model) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("id", model.getId());
+        item.put("name", model.getName());
+        item.put("description", model.getDescription());
+        ChatModelConfig config = model.getConfig();
+        item.put("provider", config == null ? null : config.getProvider());
+        item.put("modelName", config == null ? null : config.getModelName());
+        item.put("isOpen", model.getIsOpen());
+        return item;
+    }
+
+    private boolean chatModelMatches(ChatModel model, String lowerKeyword) {
+        for (String field : List.of(StringUtils.defaultString(model.getName()),
+                StringUtils.defaultString(model.getDescription()))) {
+            if (field.toLowerCase(Locale.ROOT).contains(lowerKeyword)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private Object createAgent(Map<String, Object> args, McpTokenContext context) {
