@@ -10,8 +10,10 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Semantic dialect for Oracle. Oracle does not support MySQL-style "LIMIT"; pagination must be
- * emitted as ANSI "OFFSET n ROWS FETCH NEXT m ROWS ONLY" (Oracle 12c+).
+ * Semantic dialect for Oracle. Oracle has no MySQL-style LIMIT, so the OFFSET/FETCH clause is
+ * unparsed in the LIMIT form shared by the other semantic dialects here; the final SQL is converted
+ * to ROWNUM / ROW_NUMBER() pagination (compatible with Oracle 11g and later, and free of
+ * NLS-dependent implicit date conversions) by OracleSqlRewriteUtil before execution.
  */
 public class SemanticOracleDialect extends SemanticSqlDialect {
 
@@ -31,6 +33,9 @@ public class SemanticOracleDialect extends SemanticSqlDialect {
     @Override
     public void unparseOffsetFetch(SqlWriter writer, @Nullable SqlNode offset,
             @Nullable SqlNode fetch) {
-        SqlDialect.unparseFetchUsingAnsi(writer, offset, fetch);
+        // Never emit ANSI "OFFSET n ROWS FETCH NEXT/FIRST m ROWS ONLY": older Oracle releases do
+        // not support it. Emit the dialect-neutral LIMIT form; OracleAdaptor.rewriteSql (via
+        // OracleSqlRewriteUtil) converts it to ROWNUM / ROW_NUMBER() before execution.
+        unparseFetchUsingAnsi(writer, offset, fetch);
     }
 }

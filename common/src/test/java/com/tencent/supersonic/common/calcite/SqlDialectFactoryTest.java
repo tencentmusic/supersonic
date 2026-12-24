@@ -1,5 +1,6 @@
 package com.tencent.supersonic.common.calcite;
 
+import com.tencent.supersonic.common.jsqlparser.OracleSqlRewriteUtil;
 import com.tencent.supersonic.common.pojo.enums.EngineType;
 import org.apache.calcite.sql.SqlBasicCall;
 import org.apache.calcite.sql.SqlIdentifier;
@@ -30,8 +31,8 @@ class SqlDialectFactoryTest {
 
     @Test
     void oracleDialectShouldBeSemanticOracleDialect() {
-        assertTrue(
-                SqlDialectFactory.getSqlDialect(EngineType.ORACLE) instanceof SemanticOracleDialect);
+        assertTrue(SqlDialectFactory
+                .getSqlDialect(EngineType.ORACLE) instanceof SemanticOracleDialect);
     }
 
     @Test
@@ -40,24 +41,26 @@ class SqlDialectFactoryTest {
                 "SELECT field_a, COUNT(1) AS impressions FROM t_1 WHERE field_a = 'x' "
                         + "GROUP BY field_a ORDER BY impressions DESC LIMIT 10");
         assertFalse(sql.contains("`"), "Oracle SQL must not contain backticks: " + sql);
-        assertFalse(sql.toUpperCase().contains("LIMIT"),
-                "Oracle SQL must not use LIMIT: " + sql);
-        assertTrue(sql.toUpperCase().contains("FETCH"), sql);
-        assertTrue(sql.toUpperCase().contains("ROWS ONLY"), sql);
+        // the dialect layer emits the LIMIT form (older Oracle releases have no ANSI OFFSET/FETCH);
+        // after the Oracle row-cap rewrite the SQL must use ROWNUM only
+        String rewritten = OracleSqlRewriteUtil.rewriteRowLimit(sql, 0);
+        String upper = rewritten.toUpperCase();
+        assertFalse(upper.contains("LIMIT"), rewritten);
+        assertFalse(upper.contains("FETCH"), rewritten);
+        assertFalse(upper.contains("OFFSET"), rewritten);
+        assertTrue(upper.contains("ROWNUM <= 10"), rewritten);
     }
 
     @Test
     void oracleGeneratedSqlShouldKeepPlainIdentifiersUnquoted() throws Exception {
-        String sql = toSql(EngineType.ORACLE,
-                "SELECT field_a, COUNT(1) FROM t_1 GROUP BY field_a");
+        String sql = toSql(EngineType.ORACLE, "SELECT field_a, COUNT(1) FROM t_1 GROUP BY field_a");
         assertTrue(sql.contains("SELECT field_a, COUNT(1)"), sql);
         assertTrue(sql.contains("t_1"), sql);
     }
 
     @Test
     void oracleGeneratedSqlShouldNotContainBacktick() throws Exception {
-        String sql = toSql(EngineType.ORACLE,
-                "SELECT field_a FROM t_1 WHERE field_a = 'x'");
+        String sql = toSql(EngineType.ORACLE, "SELECT field_a FROM t_1 WHERE field_a = 'x'");
         assertFalse(sql.contains("`"), sql);
     }
 
@@ -77,9 +80,9 @@ class SqlDialectFactoryTest {
 
     private String renderAlias(EngineType engineType, String alias) {
         SqlParserPos pos = SqlParserPos.ZERO;
-        SqlBasicCall aliased = new SqlBasicCall(SqlStdOperatorTable.AS,
-                new java.util.ArrayList<>(java.util.Arrays.asList(
-                        new SqlIdentifier("field_a", pos), new SqlIdentifier(alias, pos))),
+        SqlBasicCall aliased = new SqlBasicCall(
+                SqlStdOperatorTable.AS, new java.util.ArrayList<>(java.util.Arrays
+                        .asList(new SqlIdentifier("field_a", pos), new SqlIdentifier(alias, pos))),
                 pos, null);
         return unparseNode(engineType, aliased);
     }

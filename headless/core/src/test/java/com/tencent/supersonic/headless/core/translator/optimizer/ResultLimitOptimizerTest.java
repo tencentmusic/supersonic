@@ -28,15 +28,16 @@ class ResultLimitOptimizerTest {
     }
 
     @Test
-    void oracleShouldAppendFetchFirstInsteadOfLimit() {
+    void oracleShouldAppendRownumCapInsteadOfLimit() {
         QueryStatement queryStatement = buildStatement(
                 "SELECT field_a, COUNT(1) FROM t_1 GROUP BY field_a", "ORACLE", 1000);
         assertTrue(optimizer.accept(queryStatement));
         optimizer.rewrite(queryStatement);
-        assertFalse(queryStatement.getSql().toUpperCase().contains("LIMIT"),
-                queryStatement.getSql());
-        assertTrue(queryStatement.getSql().endsWith("FETCH FIRST 1000 ROWS ONLY"),
-                queryStatement.getSql());
+        String sql = queryStatement.getSql().toUpperCase();
+        assertFalse(sql.contains("LIMIT"), queryStatement.getSql());
+        assertFalse(sql.contains("FETCH"), queryStatement.getSql());
+        assertFalse(sql.contains("OFFSET"), queryStatement.getSql());
+        assertTrue(sql.contains("ROWNUM <= 1000"), queryStatement.getSql());
     }
 
     @Test
