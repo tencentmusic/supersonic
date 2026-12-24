@@ -113,16 +113,14 @@ public final class McpToolCatalog {
                 schema(mapOf("databaseId", DB_PROP, "payload", PAYLOAD_PROP),
                         List.of("databaseId", "payload"))));
         tools.add(new ToolDef("update_model",
-                "更新模型：changes 可包含 name/bizName/description/filterSql/modelDetail/fields/sql/table/status",
+                "更新模型：changes 可包含 name/bizName/description/filterSql/modelDetail/fields/sql/table；"
+                        + "可选顶层 status（ONLINE/OFFLINE 或 1/2，也可写在 changes.status）传则更新状态",
                 schema(mapOf("databaseId", DB_PROP, "modelId", MODEL_ID_PROP, "changes",
-                        CHANGES_PROP), List.of("databaseId", "modelId", "changes"))));
+                        CHANGES_PROP, "status", STATUS_PROP),
+                        List.of("databaseId", "modelId", "changes"))));
         tools.add(new ToolDef("delete_model", "删除模型（级联删除其下指标和维度）",
                 schema(mapOf("databaseId", DB_PROP, "modelId", MODEL_ID_PROP),
                         List.of("databaseId", "modelId"))));
-        tools.add(new ToolDef("update_model_status", "批量更新模型状态：status 支持 ONLINE/OFFLINE 或 1/2",
-                schema(mapOf("databaseId", DB_PROP, "modelIds",
-                        Map.of("type", "array", "items", Map.of("type", "integer")), "status",
-                        STATUS_PROP), List.of("databaseId", "modelIds", "status"))));
         tools.add(new ToolDef("create_metric",
                 "在指定模型下创建指标。payload 权威形状：{name, bizName, description?, "
                         + "metricDefineType: MEASURE|FIELD|METRIC, expr, defaultAgg?, alias/aliases?}。"
@@ -134,33 +132,29 @@ public final class McpToolCatalog {
                 schema(mapOf("databaseId", DB_PROP, "modelId", MODEL_ID_PROP, "payload",
                         PAYLOAD_PROP), List.of("databaseId", "modelId", "payload"))));
         tools.add(new ToolDef("update_metric",
-                "更新指标：changes 可包含 name/bizName/description/expr/defaultAgg/agg/alias 等",
+                "更新指标：changes 可包含 name/bizName/description/expr/defaultAgg/agg/alias 等；"
+                        + "可选顶层 status（ONLINE/OFFLINE 或 1/2，也可写在 changes.status）传则更新状态",
                 schema(mapOf("databaseId", DB_PROP, "metricId",
-                        Map.of("type", "integer", "description", "指标 ID"), "changes", CHANGES_PROP),
+                        Map.of("type", "integer", "description", "指标 ID"), "changes", CHANGES_PROP,
+                        "status", STATUS_PROP),
                         List.of("databaseId", "metricId", "changes"))));
         tools.add(new ToolDef("delete_metric", "删除指标",
                 schema(mapOf("databaseId", DB_PROP, "metricId", METRIC_ID_PROP),
                         List.of("databaseId", "metricId"))));
-        tools.add(new ToolDef("update_metric_status", "更新指标状态（ONLINE/OFFLINE 或 1/2）",
-                schema(mapOf("databaseId", DB_PROP, "metricIds",
-                        Map.of("type", "array", "items", Map.of("type", "integer")), "status",
-                        STATUS_PROP), List.of("databaseId", "metricIds", "status"))));
         tools.add(new ToolDef("create_dimension",
                 "在指定模型下创建维度：payload 支持 name/bizName/expr/type/semanticType/dataType/alias/dimValueMaps 等",
                 schema(mapOf("databaseId", DB_PROP, "modelId", MODEL_ID_PROP, "payload",
                         PAYLOAD_PROP), List.of("databaseId", "modelId", "payload"))));
         tools.add(new ToolDef("update_dimension",
-                "更新维度：changes 可包含 name/bizName/description/expr/type/semanticType/alias/dimValueMaps 等",
+                "更新维度：changes 可包含 name/bizName/description/expr/type/semanticType/alias/dimValueMaps 等；"
+                        + "可选顶层 status（ONLINE/OFFLINE 或 1/2，也可写在 changes.status）传则更新状态",
                 schema(mapOf("databaseId", DB_PROP, "dimensionId",
-                        Map.of("type", "integer", "description", "维度 ID"), "changes", CHANGES_PROP),
+                        Map.of("type", "integer", "description", "维度 ID"), "changes", CHANGES_PROP,
+                        "status", STATUS_PROP),
                         List.of("databaseId", "dimensionId", "changes"))));
         tools.add(new ToolDef("delete_dimension", "删除维度",
                 schema(mapOf("databaseId", DB_PROP, "dimensionId", DIMENSION_ID_PROP),
                         List.of("databaseId", "dimensionId"))));
-        tools.add(new ToolDef("update_dimension_status", "更新维度状态（ONLINE/OFFLINE 或 1/2）",
-                schema(mapOf("databaseId", DB_PROP, "dimensionIds",
-                        Map.of("type", "array", "items", Map.of("type", "integer")), "status",
-                        STATUS_PROP), List.of("databaseId", "dimensionIds", "status"))));
         tools.add(new ToolDef("create_model_relation",
                 "创建模型关系：payload 包含 fromModelId/toModelId（或 fromModelName/toModelName）、joinType、joinConditions、domainId；"
                         + "joinType 权威取值 left join/inner join/right join（简写 left/inner/right 自动归一，其他值报错）；"
@@ -243,7 +237,7 @@ public final class McpToolCatalog {
                         + "（bizName 缺省与 name 相同）；dataSetModelConfigs 为"
                         + " [{id: 模型 id, includesAll, dimensions?, metrics?}]，id 必须是既有模型 id"
                         + "（不存在会报错）。建模完成后必须 create_dataset 建数据集才能在 chat 使用："
-                        + "create_agent/bind_agent_datasets 的 datasetIds 必须是此处返回的数据集 id"
+                        + "create_agent/update_agent 的 datasetIds 必须是此处返回的数据集 id"
                         + "（s2_data_set.id），模型 id 不能直接当数据集用；返回创建后的数据集（含 id）",
                 schema(mapOf("name", DATASET_NAME_PROP, "bizName", DATASET_BIZ_NAME_PROP,
                         "description", DATASET_DESCRIPTION_PROP, "domainId", DOMAIN_ID_PROP,

@@ -24,6 +24,7 @@ import com.tencent.supersonic.headless.api.pojo.response.DatasourceModelMetadata
 import com.tencent.supersonic.headless.api.pojo.response.DatasourceRelationMetadata;
 import com.tencent.supersonic.headless.api.pojo.response.DatasourceTableSchemaResp;
 import com.tencent.supersonic.headless.api.pojo.response.DomainResp;
+import com.tencent.supersonic.headless.api.pojo.response.MetricResp;
 import com.tencent.supersonic.headless.api.pojo.response.ModelResp;
 import com.tencent.supersonic.headless.server.pojo.McpTokenContext;
 import com.tencent.supersonic.headless.server.service.DataSetService;
@@ -109,24 +110,18 @@ public class McpToolExecutor {
                 return updateModel(safeArgs, context);
             case "delete_model":
                 return deleteModel(safeArgs, context);
-            case "update_model_status":
-                return updateModelStatus(safeArgs, context);
             case "create_metric":
                 return createMetric(safeArgs, context);
             case "update_metric":
                 return updateMetric(safeArgs, context);
             case "delete_metric":
                 return deleteMetric(safeArgs, context);
-            case "update_metric_status":
-                return updateMetricStatus(safeArgs, context);
             case "create_dimension":
                 return createDimension(safeArgs, context);
             case "update_dimension":
                 return updateDimension(safeArgs, context);
             case "delete_dimension":
                 return deleteDimension(safeArgs, context);
-            case "update_dimension_status":
-                return updateDimensionStatus(safeArgs, context);
             case "create_model_relation":
                 return createModelRelation(safeArgs, context);
             case "update_model_relation":
@@ -289,12 +284,30 @@ public class McpToolExecutor {
         return new InvalidArgumentException(message + "。" + TABLE_SYNC_HINT);
     }
 
+    /** 顶层可选 status（也可写在 changes.status）：剥离后返回归一值，原 update_*_status 工具并入 update_*。 */
+    private Integer takeStatus(Map<String, Object> args, Map<String, Object> changes) {
+        if (args.get("status") != null) {
+            return normalizeStatus(args.get("status"));
+        }
+        if (changes.get("status") != null) {
+            return normalizeStatus(changes.remove("status"));
+        }
+        return null;
+    }
+
     private Object updateModel(Map<String, Object> args, McpTokenContext context) {
         Long databaseId = requireDatabaseInScope(args, context);
         Long modelId = requireNonNull(longValue(args.get("modelId")), "缺少参数 modelId");
         try {
-            return datasourceMetadataService.updateModel(databaseId, modelId,
-                    mapValue(args, "changes"), mcpUser(context));
+            Map<String, Object> changes = new LinkedHashMap<>(mapValue(args, "changes"));
+            Integer status = takeStatus(args, changes);
+            ModelResp resp = datasourceMetadataService.updateModel(databaseId, modelId, changes,
+                    mcpUser(context));
+            if (status != null) {
+                datasourceMetadataService.updateModelStatus(databaseId,
+                        Collections.singletonList(modelId), status, mcpUser(context));
+            }
+            return resp;
         } catch (Exception e) {
             throw asRuntime(e);
         }
@@ -304,17 +317,6 @@ public class McpToolExecutor {
         Long databaseId = requireDatabaseInScope(args, context);
         Long modelId = requireNonNull(longValue(args.get("modelId")), "缺少参数 modelId");
         datasourceMetadataService.deleteModel(databaseId, modelId, mcpUser(context));
-        return true;
-    }
-
-    private Object updateModelStatus(Map<String, Object> args, McpTokenContext context) {
-        Long databaseId = requireDatabaseInScope(args, context);
-        List<Long> modelIds = longList(args.get("modelIds"));
-        if (modelIds.isEmpty()) {
-            throw new InvalidArgumentException("缺少参数 modelIds");
-        }
-        datasourceMetadataService.updateModelStatus(databaseId, modelIds,
-                normalizeStatus(args.get("status")), mcpUser(context));
         return true;
     }
 
@@ -333,8 +335,15 @@ public class McpToolExecutor {
         Long databaseId = requireDatabaseInScope(args, context);
         Long metricId = requireNonNull(longValue(args.get("metricId")), "缺少参数 metricId");
         try {
-            return datasourceMetadataService.updateMetric(databaseId, metricId,
-                    mapValue(args, "changes"), mcpUser(context));
+            Map<String, Object> changes = new LinkedHashMap<>(mapValue(args, "changes"));
+            Integer status = takeStatus(args, changes);
+            MetricResp resp = datasourceMetadataService.updateMetric(databaseId, metricId, changes,
+                    mcpUser(context));
+            if (status != null) {
+                datasourceMetadataService.updateMetricStatus(databaseId,
+                        Collections.singletonList(metricId), status, mcpUser(context));
+            }
+            return resp;
         } catch (Exception e) {
             throw asRuntime(e);
         }
@@ -348,17 +357,6 @@ public class McpToolExecutor {
         } catch (Exception e) {
             throw asRuntime(e);
         }
-        return true;
-    }
-
-    private Object updateMetricStatus(Map<String, Object> args, McpTokenContext context) {
-        Long databaseId = requireDatabaseInScope(args, context);
-        List<Long> metricIds = longList(args.get("metricIds"));
-        if (metricIds.isEmpty()) {
-            throw new InvalidArgumentException("缺少参数 metricIds");
-        }
-        datasourceMetadataService.updateMetricStatus(databaseId, metricIds,
-                normalizeStatus(args.get("status")), mcpUser(context));
         return true;
     }
 
@@ -377,8 +375,14 @@ public class McpToolExecutor {
         Long databaseId = requireDatabaseInScope(args, context);
         Long dimensionId = requireNonNull(longValue(args.get("dimensionId")), "缺少参数 dimensionId");
         try {
-            datasourceMetadataService.updateDimension(databaseId, dimensionId,
-                    mapValue(args, "changes"), mcpUser(context));
+            Map<String, Object> changes = new LinkedHashMap<>(mapValue(args, "changes"));
+            Integer status = takeStatus(args, changes);
+            datasourceMetadataService.updateDimension(databaseId, dimensionId, changes,
+                    mcpUser(context));
+            if (status != null) {
+                datasourceMetadataService.updateDimensionStatus(databaseId,
+                        Collections.singletonList(dimensionId), status, mcpUser(context));
+            }
         } catch (Exception e) {
             throw asRuntime(e);
         }
@@ -389,17 +393,6 @@ public class McpToolExecutor {
         Long databaseId = requireDatabaseInScope(args, context);
         Long dimensionId = requireNonNull(longValue(args.get("dimensionId")), "缺少参数 dimensionId");
         datasourceMetadataService.deleteDimension(databaseId, dimensionId, mcpUser(context));
-        return true;
-    }
-
-    private Object updateDimensionStatus(Map<String, Object> args, McpTokenContext context) {
-        Long databaseId = requireDatabaseInScope(args, context);
-        List<Long> dimensionIds = longList(args.get("dimensionIds"));
-        if (dimensionIds.isEmpty()) {
-            throw new InvalidArgumentException("缺少参数 dimensionIds");
-        }
-        datasourceMetadataService.updateDimensionStatus(databaseId, dimensionIds,
-                normalizeStatus(args.get("status")), mcpUser(context));
         return true;
     }
 
