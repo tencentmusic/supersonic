@@ -2,6 +2,7 @@ package com.tencent.supersonic.headless.core.adaptor.db;
 
 import com.tencent.supersonic.headless.api.pojo.DBColumn;
 import com.tencent.supersonic.headless.api.pojo.enums.FieldType;
+import com.tencent.supersonic.headless.api.pojo.request.SqlExecuteReq;
 import com.tencent.supersonic.headless.core.pojo.ConnectInfo;
 
 import java.sql.SQLException;
@@ -25,4 +26,21 @@ public interface DbAdaptor {
             String tableName) throws SQLException;
 
     FieldType classifyColumnType(String typeName);
+
+    /**
+     * Cap the result rows of an arbitrary SQL statement (which may itself carry a top-level LIMIT).
+     * Engines supporting MySQL-style LIMIT keep the subquery wrapper; dialects without LIMIT (e.g.
+     * Oracle) override it.
+     */
+    default String wrapLimit(String sql, long limit) {
+        return String.format(SqlExecuteReq.LIMIT_WRAPPER, sql, limit);
+    }
+
+    /**
+     * Append a result-row cap to a SQL statement known to have no top-level LIMIT. Engines
+     * supporting MySQL-style LIMIT append LIMIT; dialects without LIMIT (e.g. Oracle) override it.
+     */
+    default String appendLimit(String sql, long limit) {
+        return sql + " LIMIT " + limit;
+    }
 }
