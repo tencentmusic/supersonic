@@ -3,6 +3,7 @@ import { ProTable } from '@ant-design/pro-components';
 import { message, Button, Space, Popconfirm } from 'antd';
 import React, { useRef, useState, useEffect } from 'react';
 import DatabaseSettingModal from './DatabaseSettingModal';
+import SyncTableSchemaModal from './SyncTableSchemaModal';
 import { ISemantic } from '../../data';
 import { getDatabaseList, deleteDatabase } from '../../service';
 
@@ -14,6 +15,7 @@ type Props = {};
 const DatabaseTable: React.FC<Props> = ({}) => {
   const [createModalVisible, setCreateModalVisible] = useState<boolean>(false);
   const [databaseItem, setDatabaseItem] = useState<ISemantic.IDatabaseItem>();
+  const [syncDatabase, setSyncDatabase] = useState<ISemantic.IDatabaseItem | null>(null);
   const [dataBaseList, setDataBaseList] = useState<any[]>([]);
 
   const actionRef = useRef<ActionType>();
@@ -80,6 +82,14 @@ const DatabaseTable: React.FC<Props> = ({}) => {
         return (
           <Space>
             <a
+              key="syncTableSchemaBtn"
+              onClick={() => {
+                setSyncDatabase(record);
+              }}
+            >
+              同步表结构
+            </a>
+            <a
               key="dimensionEditBtn"
               onClick={() => {
                 setDatabaseItem(record);
@@ -144,6 +154,17 @@ const DatabaseTable: React.FC<Props> = ({}) => {
           </Button>,
         ]}
       />
+      {syncDatabase && (
+        <SyncTableSchemaModal
+          open={!!syncDatabase}
+          databaseId={syncDatabase.id}
+          databaseName={syncDatabase.name}
+          username={syncDatabase.username}
+          onCancel={() => {
+            setSyncDatabase(null);
+          }}
+        />
+      )}
       {createModalVisible && (
         <DatabaseSettingModal
           open={createModalVisible}

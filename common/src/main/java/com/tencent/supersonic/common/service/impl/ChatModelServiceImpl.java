@@ -64,6 +64,18 @@ public class ChatModelServiceImpl extends ServiceImpl<ChatModelMapper, ChatModel
 
     @Override
     public ChatModel updateChatModel(ChatModel chatModel, User user) {
+        // REST/MCP 不回显 apiKey，前端无法携带原值：空/缺位 apiKey = 沿用库内原值，仅非空才覆盖
+        if (chatModel.getConfig() != null
+                && StringUtils.isBlank(chatModel.getConfig().getApiKey())) {
+            ChatModelDO existing = getById(chatModel.getId());
+            if (existing != null && StringUtils.isNotBlank(existing.getConfig())) {
+                ChatModelConfig existingConfig =
+                        JsonUtil.toObject(existing.getConfig(), ChatModelConfig.class);
+                if (existingConfig != null && StringUtils.isNotBlank(existingConfig.getApiKey())) {
+                    chatModel.getConfig().setApiKey(existingConfig.getApiKey());
+                }
+            }
+        }
         ChatModelDO chatModelDO = convert(chatModel);
         chatModelDO.setUpdatedBy(user.getName());
         chatModelDO.setUpdatedAt(new Date());

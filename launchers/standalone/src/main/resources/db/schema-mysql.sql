@@ -134,6 +134,8 @@ CREATE TABLE IF NOT EXISTS `s2_chat_query`
     `feedback`        varchar(1024)       DEFAULT '',
     `similar_queries` varchar(1024)       DEFAULT '',
     `parse_time_cost` varchar(1024)       DEFAULT '',
+    `parse_state`     varchar(20)          DEFAULT NULL COMMENT '解析终态 PENDING/COMPLETED/FAILED',
+    `parse_error_msg` varchar(2000)        DEFAULT NULL COMMENT '解析失败原因（parse_state=FAILED 时写入）',
     PRIMARY KEY (`question_id`)
     ) ENGINE = InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -240,6 +242,7 @@ CREATE TABLE IF NOT EXISTS `s2_domain` (
     `name` varchar(255) DEFAULT NULL COMMENT '主题域名称',
     `biz_name` varchar(255) DEFAULT NULL COMMENT '内部名称',
     `parent_id` bigint(20) DEFAULT '0' COMMENT '父主题域ID',
+    `description` varchar(500) DEFAULT NULL COMMENT '描述',
     `status` tinyint NOT NULL COMMENT '主题域状态',
     `created_at` datetime DEFAULT NULL COMMENT '创建时间',
     `created_by` varchar(100) DEFAULT NULL COMMENT '创建人',
@@ -545,3 +548,35 @@ CREATE TABLE IF NOT EXISTS `s2_user_token` (
     unique key name_username (`name`, `user_name`),
     PRIMARY KEY (`id`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci  comment='用户令牌信息表';
+
+CREATE TABLE IF NOT EXISTS `s2_mcp_token` (
+    `id` bigint(20) NOT NULL AUTO_INCREMENT,
+    `name` varchar(128) NOT NULL COMMENT '名称',
+    `token` varchar(128) NOT NULL COMMENT 'token',
+    `database_ids` text DEFAULT NULL COMMENT '绑定的数据源ID集合(JSON)',
+    `status` int NOT NULL DEFAULT 1 COMMENT '状态 1启用 2停用',
+    `created_at` datetime NOT NULL COMMENT '创建时间',
+    `created_by` varchar(100) NOT NULL COMMENT '创建人',
+    `updated_at` datetime NOT NULL COMMENT '更新时间',
+    `updated_by` varchar(100) NOT NULL COMMENT '更新人',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_mcp_token` (`token`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='MCP Token';
+
+CREATE TABLE IF NOT EXISTS `s2_datasource_table_schema` (
+    `id` bigint(20) NOT NULL AUTO_INCREMENT,
+    `database_id` bigint(20) NOT NULL COMMENT '数据源ID',
+    `catalog_name` varchar(255) NOT NULL DEFAULT '' COMMENT 'catalog',
+    `db_name` varchar(255) NOT NULL COMMENT '库名',
+    `table_name` varchar(255) NOT NULL COMMENT '表名',
+    `column_defs` text DEFAULT NULL COMMENT '列定义(JSON)',
+    `column_count` int NOT NULL DEFAULT 0 COMMENT '列数',
+    `synced_at` datetime NOT NULL COMMENT '同步时间',
+    `synced_by` varchar(100) NOT NULL COMMENT '同步人',
+    `created_at` datetime NOT NULL COMMENT '创建时间',
+    `created_by` varchar(100) NOT NULL COMMENT '创建人',
+    `updated_at` datetime NOT NULL COMMENT '更新时间',
+    `updated_by` varchar(100) NOT NULL COMMENT '更新人',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_datasource_table_schema` (`database_id`, `catalog_name`, `db_name`, `table_name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='数据源表结构';

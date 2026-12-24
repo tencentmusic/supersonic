@@ -86,6 +86,9 @@ public class SemanticParseInfo implements Serializable {
                     difference = mr1.getMaxMetricUseCnt() - mr2.getMaxMetricUseCnt();
                 }
             }
+            if (Math.abs(difference) < 0.0005) {
+                difference = o1.getScore() - o2.getScore();
+            }
             return difference >= 0 ? -1 : 1;
         }
 

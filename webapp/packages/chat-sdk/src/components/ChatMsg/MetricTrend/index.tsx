@@ -52,8 +52,11 @@ const MetricTrend: React.FC<Props> = ({
     (column: any) => column.showType === 'DATE' || column.type === 'DATE'
   );
   const dateColumnName = dateField?.bizName || '';
+  // 时间维度列可能同时被标记为类目（showType=CATEGORY），不能当作类目做维度值→系列透视（issue #36）
   const categoryColumnName =
-    queryColumns?.find((column: any) => column.showType === 'CATEGORY')?.bizName || '';
+    queryColumns?.find(
+      (column: any) => column.showType === 'CATEGORY' && column.bizName !== dateColumnName
+    )?.bizName || '';
   const metricFields = queryColumns?.filter((column: any) => column.showType === 'NUMBER');
 
   const currentMetricField = queryColumns?.find((column: any) => column.showType === 'NUMBER');

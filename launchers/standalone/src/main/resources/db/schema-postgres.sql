@@ -107,9 +107,11 @@ CREATE TABLE IF NOT EXISTS s2_chat_parse (
     query_text varchar(500) DEFAULT NULL,
     user_name varchar(150) DEFAULT NULL,
     parse_info text NOT NULL,
-    is_candidate integer DEFAULT 1,
-    CONSTRAINT commonIndex UNIQUE (question_id)
+    is_candidate integer DEFAULT 1
 );
+
+-- one question may have multiple parse rows (parse_id 0..n), so this must NOT be unique
+CREATE INDEX IF NOT EXISTS commonIndex ON s2_chat_parse (question_id);
 
 CREATE TABLE IF NOT EXISTS s2_chat_query (
     question_id SERIAL PRIMARY KEY,
@@ -123,7 +125,10 @@ CREATE TABLE IF NOT EXISTS s2_chat_query (
     score integer DEFAULT 0,
     feedback varchar(1024) DEFAULT '',
     similar_queries varchar(1024) DEFAULT '',
-    parse_time_cost varchar(1024) DEFAULT ''
+    parse_time_cost varchar(1024) DEFAULT '',
+    -- 解析终态（PENDING/COMPLETED/FAILED）与失败原因，见 sql-update-postgres.sql 20261223（issue #53）
+    parse_state varchar(20) DEFAULT NULL,
+    parse_error_msg varchar(2000) DEFAULT NULL
 );
 
 CREATE TABLE IF NOT EXISTS s2_chat_statistics (
@@ -221,6 +226,7 @@ CREATE TABLE IF NOT EXISTS s2_domain (
     name varchar(255) DEFAULT NULL,
     biz_name varchar(255) DEFAULT NULL,
     parent_id bigint DEFAULT 0,
+    description varchar(500) DEFAULT NULL,
     status smallint NOT NULL,
     created_at timestamp DEFAULT NULL,
     created_by varchar(100) DEFAULT NULL,
@@ -500,4 +506,33 @@ CREATE TABLE IF NOT EXISTS s2_user (
     is_admin smallint NULL,
     last_login timestamp NULL,
     UNIQUE(name)
+);
+CREATE TABLE IF NOT EXISTS s2_mcp_token (
+    id SERIAL PRIMARY KEY,
+    name varchar(128) NOT NULL,
+    token varchar(128) NOT NULL,
+    database_ids text DEFAULT NULL,
+    status integer NOT NULL DEFAULT 1,
+    created_at timestamp NOT NULL,
+    created_by varchar(100) NOT NULL,
+    updated_at timestamp NOT NULL,
+    updated_by varchar(100) NOT NULL,
+    CONSTRAINT uk_mcp_token UNIQUE (token)
+);
+
+CREATE TABLE IF NOT EXISTS s2_datasource_table_schema (
+    id SERIAL PRIMARY KEY,
+    database_id bigint NOT NULL,
+    catalog_name varchar(255) NOT NULL DEFAULT '',
+    db_name varchar(255) NOT NULL,
+    table_name varchar(255) NOT NULL,
+    column_defs text DEFAULT NULL,
+    column_count integer NOT NULL DEFAULT 0,
+    synced_at timestamp NOT NULL,
+    synced_by varchar(100) NOT NULL,
+    created_at timestamp NOT NULL,
+    created_by varchar(100) NOT NULL,
+    updated_at timestamp NOT NULL,
+    updated_by varchar(100) NOT NULL,
+    CONSTRAINT uk_datasource_table_schema UNIQUE (database_id, catalog_name, db_name, table_name)
 );

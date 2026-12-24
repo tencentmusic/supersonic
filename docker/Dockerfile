@@ -1,4 +1,4 @@
-FROM openjdk:21-jdk-bullseye as base
+FROM eclipse-temurin:17-jdk as base
 
 # Set the working directory in the container
 WORKDIR /usr/src/app
@@ -9,11 +9,13 @@ ARG SUPERSONIC_VERSION
 # Copy the supersonic standalone zip file into the container
 COPY assembly/build/supersonic-standalone-${SUPERSONIC_VERSION}.zip .
 
-# Unzip the supersonic standalone zip
-RUN unzip supersonic-standalone-${SUPERSONIC_VERSION}.zip && \
-    rm supersonic-standalone-${SUPERSONIC_VERSION}.zip
+# Unzip the supersonic standalone zip (temurin images ship jar but not unzip);
+# drop the bundled webapp because the frontend is served by its own nginx image
+RUN jar xf supersonic-standalone-${SUPERSONIC_VERSION}.zip && \
+    rm supersonic-standalone-${SUPERSONIC_VERSION}.zip && \
+    rm -rf supersonic-standalone-${SUPERSONIC_VERSION}/webapp
 
-FROM openjdk:21-slim
+FROM eclipse-temurin:17-jre
 
 # Set the working directory in the container
 WORKDIR /usr/src/app

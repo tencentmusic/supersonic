@@ -22,3 +22,13 @@ __pycache__/
 assembly/build/*-SNAPSHOT
 **/node_modules/
 benchmark/res/
+.pi/
+docker/supersonic_pg/
+
+# E2E 真实配置与本地产出（issue #39）：模板 .env.e2e.example 入库；真实配置、登录态、测试产出不入库
+.env.e2e
+scripts/e2e/e2e/.auth/
+scripts/e2e/test-results/
+scripts/e2e/playwright-report/
+scripts/e2e/node_modules/
+scripts/e2e/package-lock.json

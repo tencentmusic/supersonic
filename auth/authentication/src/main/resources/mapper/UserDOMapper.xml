@@ -57,7 +57,7 @@
       order by ${orderByClause}
     </if>
     <if test="limitStart != null and limitStart>=0">
-      limit #{limitStart} , #{limitEnd}
+      limit #{limitEnd} offset #{limitStart}
     </if>
   </select>
   <insert id="insertSelective" parameterType="com.tencent.supersonic.auth.authentication.persistence.dataobject.UserDO">

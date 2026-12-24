@@ -8,6 +8,7 @@ import { ConfigParametersItem, SystemConfig, dependenciesItem } from './types';
 // import { testLLMConn } from '../../services/system';
 import { groupBy } from 'lodash';
 import { genneratorFormItemList } from '../SemanticModel/utils';
+import McpTokenConfig from './components/McpTokenConfig';
 
 const FormItem = Form.Item;
 
@@ -259,10 +260,18 @@ const System: React.FC = () => {
                 </Space>
               </Form>
             </ProCard>
+            <ProCard
+              title={<span style={{ color: '#296df3' }}>MCP 配置</span>}
+              bordered
+              id="mcp"
+              style={{ marginTop: 20 }}
+            >
+              <McpTokenConfig />
+            </ProCard>
           </Col>
           <Col span={6} style={{ background: '#fff' }}>
             <div style={{ marginTop: 20 }}>
-              <Anchor items={anchorItems} />
+              <Anchor items={[...anchorItems, { key: 'mcp', href: '#mcp', title: 'MCP 配置' }]} />
             </div>
           </Col>
         </Row>

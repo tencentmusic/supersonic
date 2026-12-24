@@ -56,4 +56,6 @@ public interface SchemaService {
 
     ItemDateResp getItemDate(ItemDateFilter dimension, ItemDateFilter metric);
 
+    void evictCache();
+
 }

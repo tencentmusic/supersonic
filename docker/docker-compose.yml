@@ -1,6 +1,6 @@
 services:
   supersonic_postgres:
-    image: pgvector/pgvector:pg17
+    image: registry.cn-hangzhou.aliyuncs.com/fastgpt/pgvector:0.8.0-pg15
     privileged: true
     container_name: supersonic_postgres
     environment:
@@ -37,8 +37,8 @@ services:
       S2_DB_DATABASE: postgres
       S2_DB_USER: supersonic_user
       S2_DB_PASSWORD: supersonic_password
-    ports:
-      - "9080:9080"
+    expose:
+      - "9080"
     deploy:
       resources:
         limits:
@@ -67,6 +67,16 @@ services:
       #          create_host_path: true
 #volumes:
 #  supersonic_data:
+
+  supersonic_webapp:
+    image: supersonicbi/supersonic-webapp:${SUPERSONIC_VERSION:-latest}
+    container_name: supersonic_webapp
+    ports:
+      - "9080:80"
+    depends_on:
+      - supersonic_standalone
+    networks:
+      - supersonic_network
 
 networks:
   supersonic_network:

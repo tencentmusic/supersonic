@@ -60,6 +60,18 @@ export const PARSE_ERROR_TIP = '智能助理不太懂您说什么呐，回去一
 export const SEARCH_EXCEPTION_TIP =
   '查询出错啦，数据库可能出现异常或者负载繁忙，请联系管理员或者稍后重试';
 
+/**
+ * 解析/执行类 REST 请求的 axios 超时（毫秒）。部署侧需保证它大于后端 LLM 解析的最坏耗时
+ * （= 模型单次超时 × HTTP 重试次数，即 ChatModelConfig.timeOut × maxRetries，见 README「大模型超时与重试」）：
+ * 超时后 chatParse 会 reject，ChatItem 会渲染失败提示而不是永久转圈（issue #53）。
+ */
+export const REQUEST_TIMEOUT_MS = 120000;
+
+export const PARSE_TIMEOUT_TIP =
+  '解析请求超时，大模型可能繁忙或不可用，请稍后重试或联系管理员检查模型服务';
+
+export const PARSE_REQUEST_FAILED_TIP = '解析请求失败，请稍后重试或联系管理员';
+
 export const MSG_VALID_TIP = {
   [MsgValidTypeEnum.SEARCH_EXCEPTION]: '数据查询异常',
   [MsgValidTypeEnum.INVALID]: '智能助理不太懂您说什么呐，回去一定补充知识',

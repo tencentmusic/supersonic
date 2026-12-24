@@ -432,6 +432,20 @@ export function createModel(data: any): Promise<any> {
     data,
   });
 }
+
+export function buildModelSchema(data: any): Promise<any> {
+  return request(`${process.env.API_BASE_URL}model/buildModelSchema`, {
+    method: 'POST',
+    data,
+  });
+}
+
+export function createModelBatch(data: any): Promise<any> {
+  return request(`${process.env.API_BASE_URL}model/createModelBatch`, {
+    method: 'POST',
+    data,
+  });
+}
 export function updateModel(data: any): Promise<any> {
   return request(`${process.env.API_BASE_URL}model/updateModel`, {
     method: 'POST',
@@ -832,6 +846,37 @@ export function saveLlmConfig(data: any): Promise<any> {
 
 export function deleteLlmConfig(id: number): Promise<any> {
   return request(`${process.env.CHAT_API_BASE_URL}model/${id}`, {
+    method: 'DELETE',
+  });
+}
+
+export function syncDatasourceTableSchema(data: {
+  databaseId: number;
+  catalog: string;
+  db: string;
+  tables: string[];
+}): Promise<any> {
+  return request(`${process.env.API_BASE_URL}datasourceSchema/sync`, {
+    method: 'POST',
+    data,
+  });
+}
+
+export function getSyncedTableSchemas(databaseId: number): Promise<any> {
+  return request(`${process.env.API_BASE_URL}datasourceSchema/list`, {
+    method: 'GET',
+    params: { databaseId },
+  });
+}
+
+export function getSyncedTableSchemaDetail(id: number): Promise<any> {
+  return request(`${process.env.API_BASE_URL}datasourceSchema/${id}`, {
+    method: 'GET',
+  });
+}
+
+export function deleteSyncedTableSchema(id: number): Promise<any> {
+  return request(`${process.env.API_BASE_URL}datasourceSchema/${id}`, {
     method: 'DELETE',
   });
 }

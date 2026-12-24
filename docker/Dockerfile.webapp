@@ -1,0 +1,8 @@
+# Frontend-only image: serves the built webapp with nginx and proxies
+# non-static requests to the supersonic_standalone backend.
+FROM nginx:alpine-slim
+
+COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
+COPY webapp/packages/supersonic-fe/supersonic-webapp /usr/share/nginx/html/webapp
+
+EXPOSE 80

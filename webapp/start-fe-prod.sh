@@ -1,55 +1,8 @@
-#!/bin/bash
-
-start=$(date +%s)
-
-node_version=$(node -v)
-
-major_version=$(echo $node_version | cut -d'.' -f1 | tr -d 'v')
-
-if [ $major_version -ge 17 ]; then
-  export NODE_OPTIONS=--openssl-legacy-provider
-fi
-
-if ! command -v pnpm >/dev/null 2>&1; then
-  npm i -g pnpm
-fi
-
-rm -rf supersonic-webapp.tar.gz
-
-rm -rf ./packages/supersonic-fe/src/.umi ./packages/supersonic-fe/src/.umi-production
-
-cd ./packages/chat-sdk
-
-pnpm i
-
-pnpm run build
-if [ $? -ne 0 ]; then
-    echo "Failed to build chat sdk."
-    exit 1
-fi
-
-pnpm link --global
-
-cd ../supersonic-fe
-
-pnpm link ../chat-sdk
-
-pnpm i
-
-pnpm run build:os-local
-if [ $? -ne 0 ]; then
-    echo "Failed to build supersonic-fe."
-    exit 1
-fi
-
-tar -zcvf supersonic-webapp.tar.gz ./supersonic-webapp
-
-mv supersonic-webapp.tar.gz ../../
-
-cd ../../
-
-end=$(date +%s)
-
-take=$(( end - start ))
-
-echo Time taken to execute commands is ${take} seconds.
+#!/bin/sh
+# 前端生产构建（assembly/bin/supersonic-build.sh 以 `sh ./start-fe-prod.sh` 调用）。
+#
+# 实现已抽到 scripts/build-webapp.mjs，与 start-fe-prod.bat 共用同一份逻辑（issue #49）：
+#   固定 pnpm 版本（package.json 的 packageManager）+ 整个工作区 --frozen-lockfile 安装
+#   → supersonic-chat-sdk build → supersonic-fe build:os-local → verify-bundle 构建后校验 → 打包
+# 步骤细节与构建链说明见 scripts/build-webapp.mjs 头注释和 README_CN.md。
+exec node "$(dirname "$0")/scripts/build-webapp.mjs" prod "$@"

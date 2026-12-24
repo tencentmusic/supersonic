@@ -149,6 +149,9 @@ const DatabaseCreateForm: ForwardRefRenderFunction<any, Props> = (
           <Select
             style={{ width: '100%' }}
             placeholder="请选择数据库类型"
+            showSearch
+            optionFilterProp="label"
+            notFoundContent="无匹配的数据库类型"
             options={databaseOptions}
           />
         </FormItem>

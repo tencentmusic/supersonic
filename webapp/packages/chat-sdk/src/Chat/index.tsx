@@ -112,12 +112,15 @@ const Chat: ForwardRefRenderFunction<any, Props> = (
   const updateCurrentAgent = (agent?: AgentType) => {
     setCurrentAgent(agent);
     onCurrentAgentChange?.(agent);
-    localStorage.setItem('AGENT_ID', `${agent?.id}`);
+    // agent 为空时不写 undefined 到本地存储与地址栏，避免产生 ?agentId=undefined 的脏链接
+    if (agent?.id !== undefined) {
+      localStorage.setItem('AGENT_ID', `${agent.id}`);
+      if (!isCopilot) {
+        window.history.replaceState({}, '', `${window.location.pathname}?agentId=${agent.id}`);
+      }
+    }
     if (agent) {
       updateAgentConfigMode(agent);
-    }
-    if (!isCopilot) {
-      window.history.replaceState({}, '', `${window.location.pathname}?agentId=${agent?.id}`);
     }
   };
 
@@ -205,7 +208,13 @@ const Chat: ForwardRefRenderFunction<any, Props> = (
       msg: item.queryText,
       parseInfos: item.parseInfos,
       parseTimeCost: item.parseTimeCost,
-      msgData: { ...(item.queryResult || {}), similarQueries: item.similarQueries },
+      msgData: {
+        ...(item.queryResult || {}),
+        similarQueries: item.similarQueries,
+        // 解析终态与失败原因：FAILED 历史项直接展示失败原因，不再误报“数据库繁忙”（issue #53）
+        parseState: item.parseState,
+        parseErrorMsg: item.parseErrorMsg,
+      },
       score: item.score,
       agentId: currentAgent?.id,
     }));

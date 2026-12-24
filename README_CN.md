@@ -83,6 +83,28 @@ SuperSonic自带样例的语义模型和问答对话，只需以下三步即可�
 - 运行 "assembly/bin/supersonic-daemon.sh start"启动standalone模式的Java服务
 - 在浏览器访问http://localhost:9080 开启探索
 
+### 存量库数据库升级（PostgreSQL）
+
+用旧版本数据卷升级到当前代码时，库结构可能与 `launchers/standalone/src/main/resources/db/schema-postgres.sql` 漂移（如缺列、索引定义过时）。PostgreSQL 部署请：
+
+- 执行一次迁移脚本：`psql -h <host> -U <user> -d <database> -f launchers/standalone/src/main/resources/config.update/sql-update-postgres.sql`（语句幂等，重复执行安全）；
+- 升级前可选先用 `scripts/pg-schema-check.sh` 校验（以 `schema-postgres.sql` 为权威对比 `information_schema`，输出差异清单与 ALTER 建议）；
+- MySQL 部署继续使用既有 `config.update/sql-update-mysql.sql`。
+
+## 大模型超时与重试（意图解析失败排查）
+
+ChatBI 的意图解析由大模型生成 S2SQL。大模型调用失败（超时、网络、鉴权等）时，解析会返回 FAILED 终态并携带真实原因（前端展示「意图解析失败 + 原因」，不再永久转圈），失败终态同时落库到 `s2_chat_query.parse_state` / `parse_error_msg`（存量库请执行 `config.update/sql-update-*.sql` 迁移脚本）。
+
+相关配置项：
+
+| 配置项 | 位置 | 默认值 | 说明 |
+|---|---|---|---|
+| 超时时间(秒) | 模型管理 → 编辑大模型（`ChatModelConfig.timeOut`） | 60 | 单次大模型 HTTP 请求的超时时间 |
+| HTTP 重试次数 | `ChatModelConfig.maxRetries`（无 UI 字段，随 config 存于 `s2_chat_model.config`） | 3 | langchain4j 客户端在单次请求失败（含超时/5xx）后的重试次数 |
+| 解析召回轮数 | `s2.recall.max.retries`（见 `launchers/standalone/src/main/resources/s2-config.yaml`） | 3 | 大模型返回的 SQL 不可用时换温度重试的轮数；大模型调用本身失败时不消耗轮数 |
+
+耗时上界：大模型调用失败时，解析的最坏耗时 = `timeOut × maxRetries`；调用成功但 SQL 不可用时 ≈ `timeOut × maxRetries × s2.recall.max.retries`。前端请求超时为 120s（chat-sdk `REQUEST_TIMEOUT_MS`），部署时请保证 `timeOut × maxRetries` 小于它（例如 timeOut=30、maxRetries=3 → 90s），否则前端会先于后端超时并显示「解析请求超时」提示（同样不会永久转圈）。
+
 ## 如何构建和部署
 
 请参考项目[文档](https://supersonicbi.github.io/docs/%E7%B3%BB%E7%BB%9F%E9%83%A8%E7%BD%B2/%E6%BA%90%E7%A0%81%E7%BC%96%E8%AF%91%E9%83%A8%E7%BD%B2/)。

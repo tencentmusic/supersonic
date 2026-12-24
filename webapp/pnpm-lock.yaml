@@ -6,6 +6,8 @@ settings:
 
 importers:
 
+  .: {}
+
   packages/chat-sdk:
     dependencies:
       '@ant-design/icons':
@@ -375,9 +377,6 @@ importers:
       echarts-for-react:
         specifier: ^3.0.1
         version: 3.0.2(echarts@5.5.0)(react@18.3.1)
-      eslint-config-tencent:
-        specifier: ^1.0.4
-        version: 1.0.4(@babel/core@7.24.5)(@typescript-eslint/eslint-plugin@5.62.0)(@typescript-eslint/parser@5.62.0)(eslint-plugin-prettier@4.2.1)(eslint@7.32.0)(prettier@2.8.8)
       jsencrypt:
         specifier: ^3.0.1
         version: 3.3.2
@@ -497,14 +496,11 @@ importers:
         specifier: ^1.0.1
         version: 1.0.2
       eslint:
-        specifier: ^7.1.0
-        version: 7.32.0
-      eslint-plugin-chalk:
-        specifier: ^1.0.0
-        version: 1.0.0(eslint@7.32.0)
+        specifier: ^8.57.0
+        version: 8.57.0
       eslint-plugin-import:
         specifier: ^2.27.5
-        version: 2.29.1(@typescript-eslint/parser@5.62.0)(eslint@7.32.0)
+        version: 2.29.1(@typescript-eslint/parser@5.62.0)(eslint@8.57.0)
       express:
         specifier: ^4.17.1
         version: 4.19.2
@@ -527,11 +523,14 @@ importers:
         specifier: ^5.0.0
         version: 5.5.0
       stylelint:
-        specifier: ^13.0.0
-        version: 13.13.1
+        specifier: ^15.11.0
+        version: 15.11.0(typescript@5.4.5)
       typescript:
         specifier: ^4.0.3
         version: 4.9.5
+      typescript5:
+        specifier: npm:typescript@5.4.5
+        version: typescript@5.4.5
       umi-presets-pro:
         specifier: 2.0.2
         version: 2.0.2(@babel/core@7.24.5)(@types/react-dom@18.3.0)(@types/react@18.3.1)(antd@5.17.4)(dva@2.5.0-beta.2)(rc-field-form@1.44.0)(react-dom@18.3.1)(react@18.3.1)(umi@3.5.41)

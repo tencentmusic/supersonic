@@ -6,6 +6,7 @@ import com.tencent.supersonic.common.pojo.enums.DataFormatTypeEnum;
 import com.tencent.supersonic.common.pojo.enums.EngineType;
 import com.tencent.supersonic.common.service.ExemplarService;
 import com.tencent.supersonic.common.util.StringUtil;
+import com.tencent.supersonic.headless.api.pojo.SchemaElement;
 import com.tencent.supersonic.headless.chat.parser.ParserConfig;
 import com.tencent.supersonic.headless.chat.query.llm.s2sql.LLMReq;
 import lombok.extern.slf4j.Slf4j;
@@ -150,8 +151,9 @@ public class PromptHelper {
             if (StringUtils.isNotEmpty(dimension.getTimeFormat())) {
                 dimensionStr.append(" FORMAT '").append(dimension.getTimeFormat()).append("'");
             }
-            if (StringUtils.isNotEmpty(dimension.getDescription())) {
-                dimensionStr.append(" COMMENT '").append(dimension.getDescription()).append("'");
+            String dimensionComment = buildDimensionComment(dimension);
+            if (StringUtils.isNotEmpty(dimensionComment)) {
+                dimensionStr.append(" COMMENT '").append(dimensionComment).append("'");
             }
             dimensionStr.append(">");
             dimensions.add(dimensionStr.toString());
@@ -196,6 +198,24 @@ public class PromptHelper {
         return String.format(template, databaseTypeStr, databaseVersionStr, tableStr,
                 partitionTimeStr, primaryKeyStr, String.join(",", metrics),
                 String.join(",", dimensions), String.join(",", values));
+    }
+
+    /**
+     * Annotate time dimensions with the aggregation granularity they support, so the LLM knows
+     * grouping by them yields day/month level statistics instead of raw timestamps (issue #25).
+     */
+    private String buildDimensionComment(SchemaElement dimension) {
+        String description = dimension.getDescription();
+        if (dimension.isTimeDimension()) {
+            String granularityNote = "此维度支持按天/按月聚合";
+            if (StringUtils.isEmpty(description)) {
+                return granularityNote;
+            }
+            if (!description.contains(granularityNote)) {
+                return description + ";" + granularityNote;
+            }
+        }
+        return description;
     }
 
     private String buildTermStr(LLMReq llmReq) {

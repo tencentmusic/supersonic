@@ -80,7 +80,7 @@ public class StarrocksAdaptor extends MysqlAdaptor {
                 }
             }
         }
-
+        applyKeyMetadata(connectInfo, schemaName, schemaName, tableName, dbColumns);
         return dbColumns;
     }
 }

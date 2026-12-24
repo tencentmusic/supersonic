@@ -27,11 +27,7 @@
 
     <properties>
         <revision>1.0.0-SNAPSHOT</revision>
-        <java.source.version>21</java.source.version>
-        <java.target.version>21</java.target.version>
-        <maven.compiler.source>21</maven.compiler.source>
-        <maven.compiler.target>21</maven.compiler.target>
-        <maven.compiler.release>21</maven.compiler.release>
+        <java.version>17</java.version>
         <file.encoding>UTF-8</file.encoding>
         <jsqlparser.version>4.9</jsqlparser.version>
         <pagehelper.version>6.1.0</pagehelper.version>
@@ -50,6 +46,7 @@
         <kyuubi.version>1.10.1</kyuubi.version>
         <presto.version>0.291</presto.version>
         <trino.version>471</trino.version>
+        <ojdbc.version>23.3.0.23.09</ojdbc.version>
         <mybatis.plus.version>3.5.10.1</mybatis.plus.version>
         <httpclient5.version>5.4.2</httpclient5.version>
 <!--        <httpcore.version>4.4.16</httpcore.version>-->
@@ -86,6 +83,7 @@
         <grpc.version>1.83.0</grpc.version>
         <protobuf.version>3.25.9</protobuf.version>
         <qdrant.client.version>1.19.0</qdrant.client.version>
+        <mcp.sdk.version>0.17.2</mcp.sdk.version>
     </properties>
 
     <dependencyManagement>
@@ -216,14 +214,14 @@
                 <version>${trino.version}</version>
             </dependency>
             <dependency>
+                <groupId>com.oracle.database.jdbc</groupId>
+                <artifactId>ojdbc11</artifactId>
+                <version>${ojdbc.version}</version>
+            </dependency>
+            <dependency>
                 <groupId>org.mockito</groupId>
                 <artifactId>mockito-inline</artifactId>
                 <version>${mockito-inline.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>com.amazonaws</groupId>
-                <artifactId>aws-java-sdk</artifactId>
-                <version>${aws-java-sdk.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.jgrapht</groupId>
@@ -247,6 +245,11 @@
                 <groupId>com.google.protobuf</groupId>
                 <artifactId>protobuf-java</artifactId>
                 <version>${protobuf.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.modelcontextprotocol.sdk</groupId>
+                <artifactId>mcp</artifactId>
+                <version>${mcp.sdk.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
@@ -283,8 +286,8 @@
                 <artifactId>maven-compiler-plugin</artifactId>
                 <version>3.8.0</version>
                 <configuration>
-                    <source>${java.source.version}</source>
-                    <target>${java.target.version}</target>
+                    <source>${java.version}</source>
+                    <target>${java.version}</target>
                     <encoding>${file.encoding}</encoding>
                     <annotationProcessorPaths>
                         <path>

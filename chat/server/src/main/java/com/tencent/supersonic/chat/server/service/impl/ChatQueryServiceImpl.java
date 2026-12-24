@@ -29,6 +29,7 @@ import com.tencent.supersonic.common.jsqlparser.SqlSelectHelper;
 import com.tencent.supersonic.common.pojo.User;
 import com.tencent.supersonic.common.pojo.enums.FilterOperatorEnum;
 import com.tencent.supersonic.common.util.DateUtils;
+import com.tencent.supersonic.common.util.ExceptionUtils;
 import com.tencent.supersonic.common.util.JsonUtil;
 import com.tencent.supersonic.headless.api.pojo.DataSetSchema;
 import com.tencent.supersonic.headless.api.pojo.SchemaElement;
@@ -38,6 +39,7 @@ import com.tencent.supersonic.headless.api.pojo.request.DimensionValueReq;
 import com.tencent.supersonic.headless.api.pojo.request.QueryFilter;
 import com.tencent.supersonic.headless.api.pojo.request.QueryNLReq;
 import com.tencent.supersonic.headless.api.pojo.request.SemanticQueryReq;
+import com.tencent.supersonic.headless.api.pojo.response.ParseResp;
 import com.tencent.supersonic.headless.api.pojo.response.QueryState;
 import com.tencent.supersonic.headless.api.pojo.response.SearchResult;
 import com.tencent.supersonic.headless.api.pojo.response.SemanticQueryResp;
@@ -110,31 +112,80 @@ public class ChatQueryServiceImpl implements ChatQueryService {
     public ChatParseResp parse(ChatParseReq chatParseReq) {
         Long queryId = chatParseReq.getQueryId();
         if (Objects.isNull(queryId)) {
-            queryId = chatManageService.createChatQuery(chatParseReq);
-            chatParseReq.setQueryId(queryId);
+            try {
+                queryId = chatManageService.createChatQuery(chatParseReq);
+                chatParseReq.setQueryId(queryId);
+            } catch (Exception e) {
+                // 会话记录（s2_chat_query）没落库就终止（issue #63）：继续解析会把
+                // question_id=null 写进 s2_chat_parse 撞 NOT NULL。短路落 FAILED 终态，
+                // 复用 #58 的 FAILED + errorMsg 机制给前端明确失败提示。
+                log.error("create chat query failed, agentId:{}, queryText:{}",
+                        chatParseReq.getAgentId(), chatParseReq.getQueryText(), e);
+                return buildCreateFailedResp(e);
+            }
+        }
+        if (Objects.isNull(queryId)) {
+            // 防御：createChatQuery 实现吞异常返回 null 时也必须短路，绝不带 null questionId
+            // 继续解析（issue #63）
+            return buildCreateFailedResp(
+                    new IllegalStateException("createChatQuery 未返回 questionId"));
         }
 
         ParseContext parseContext = buildParseContext(chatParseReq, new ChatParseResp(queryId));
-        for (ChatQueryParser parser : chatQueryParsers) {
-            if (parser.accept(parseContext)) {
-                parser.parse(parseContext);
+        try {
+            for (ChatQueryParser parser : chatQueryParsers) {
+                if (parser.accept(parseContext)) {
+                    parser.parse(parseContext);
+                }
             }
+
+            for (ParseResultProcessor processor : parseResultProcessors) {
+                if (processor.accept(parseContext)) {
+                    processor.process(parseContext);
+                }
+            }
+        } catch (Exception e) {
+            // 解析链路（含大模型调用）抛出的任何未预期异常都要落 FAILED 终态并带真实原因，
+            // 而不是以 500 结束、前端拿不到失败态且库里不留痕（issue #53）
+            log.error("chat parse failed, queryId:{}, agentId:{}, queryText:{}", queryId,
+                    chatParseReq.getAgentId(), chatParseReq.getQueryText(), e);
+            ChatParseResp response = parseContext.getResponse();
+            response.getSelectedParses().clear();
+            response.setState(ParseResp.ParseState.FAILED);
+            response.setErrorMsg(String.format("解析过程发生异常：%s", describeException(e)));
         }
 
-        for (ParseResultProcessor processor : parseResultProcessors) {
-            if (processor.accept(parseContext)) {
-                processor.process(parseContext);
-            }
-        }
-
+        ChatParseResp response = parseContext.getResponse();
         if (!parseContext.needFeedback()) {
-            parseContext.getResponse().getParseTimeCost().setParseTime(System.currentTimeMillis()
-                    - parseContext.getResponse().getParseTimeCost().getParseStartTime());
-            chatManageService.batchAddParse(chatParseReq, parseContext.getResponse());
-            chatManageService.updateParseCostTime(parseContext.getResponse());
+            response.getParseTimeCost().setParseTime(
+                    System.currentTimeMillis() - response.getParseTimeCost().getParseStartTime());
+            chatManageService.batchAddParse(chatParseReq, response);
         }
+        // 解析终态落库：FAILED 时带真实原因（含大模型超时），供历史记录展示与排查（issue #53）
+        chatManageService.updateParseResult(response);
 
-        return parseContext.getResponse();
+        return response;
+    }
+
+    /**
+     * 会话记录（s2_chat_query）创建失败时的 FAILED 终态短路（issue #63）：复用 #58 的 FAILED +
+     * errorMsg 机制给前端明确失败提示。此时 s2_chat_query 无对应行，s2_chat_parse 不会产生
+     * 孤儿解析行；后续 updateParseResult 因查不到行自行跳过，无需在此重复调用。
+     */
+    private static ChatParseResp buildCreateFailedResp(Exception e) {
+        ChatParseResp response = new ChatParseResp(null);
+        response.getSelectedParses().clear();
+        response.setState(ParseResp.ParseState.FAILED);
+        response.setErrorMsg(String.format("会话创建失败，解析已终止：%s。若在版本升级后出现，"
+                + "请检查存量库是否执行了 config.update 下对应方言的 sql-update 迁移脚本"
+                + "（如 s2_chat_query 缺 parse_state/parse_error_msg 列）",
+                describeException(e)));
+        return response;
+    }
+
+    private static String describeException(Exception e) {
+        // 优先展示超时帧（真实原因），而不是被链尾的 SocketException 等掩盖
+        return ExceptionUtils.describeFrame(ExceptionUtils.mostRelevantCause(e));
     }
 
     @Override

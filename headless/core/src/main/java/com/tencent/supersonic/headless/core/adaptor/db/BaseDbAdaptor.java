@@ -9,8 +9,10 @@ import lombok.extern.slf4j.Slf4j;
 import java.sql.*;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.TreeMap;
 
 @Slf4j
 public abstract class BaseDbAdaptor implements DbAdaptor {
@@ -108,7 +110,60 @@ public abstract class BaseDbAdaptor implements DbAdaptor {
                 dbColumns.add(new DBColumn(columnName, dataType, remarks, fieldType));
             }
         }
+        applyKeyMetadata(connectInfo, catalog, schemaName, tableName, dbColumns);
         return dbColumns;
+    }
+
+    /**
+     * 读取 JDBC 键元数据（getPrimaryKeys/getImportedKeys），把主键列标记为 primary_key、外键列标记为 foreign_key（与 LLM
+     * 建模路径的 FieldType 口径一致）。主键优先于外键；数据库不支持键元数据或读取 失败时保持按列类型的原分类不变。
+     */
+    protected void applyKeyMetadata(ConnectInfo connectInfo, String catalog, String schemaName,
+            String tableName, List<DBColumn> dbColumns) {
+        if (dbColumns == null || dbColumns.isEmpty()) {
+            return;
+        }
+        Map<String, FieldType> keyFieldTypes = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        try (Connection connection = getConnection(connectInfo)) {
+            DatabaseMetaData metaData = connection.getMetaData();
+            loadPrimaryKeys(metaData, catalog, schemaName, tableName, keyFieldTypes);
+            // 部分引擎不支持外键元数据，失败时保留已识别的主键标记
+            try {
+                loadImportedKeys(metaData, catalog, schemaName, tableName, keyFieldTypes);
+            } catch (SQLException e) {
+                log.warn("read foreign key metadata failed, table: {}", tableName, e);
+            }
+        } catch (SQLException e) {
+            log.warn("read primary/foreign key metadata failed, keep type-based classification, "
+                    + "table: {}", tableName, e);
+            return;
+        }
+        for (DBColumn dbColumn : dbColumns) {
+            FieldType keyFieldType = keyFieldTypes.get(dbColumn.getColumnName());
+            if (keyFieldType != null) {
+                dbColumn.setFieldType(keyFieldType);
+            }
+        }
+    }
+
+    private void loadPrimaryKeys(DatabaseMetaData metaData, String catalog, String schemaName,
+            String tableName, Map<String, FieldType> keyFieldTypes) throws SQLException {
+        try (ResultSet primaryKeys = metaData.getPrimaryKeys(catalog, schemaName, tableName)) {
+            while (primaryKeys.next()) {
+                keyFieldTypes.putIfAbsent(primaryKeys.getString("COLUMN_NAME"),
+                        FieldType.primary_key);
+            }
+        }
+    }
+
+    private void loadImportedKeys(DatabaseMetaData metaData, String catalog, String schemaName,
+            String tableName, Map<String, FieldType> keyFieldTypes) throws SQLException {
+        try (ResultSet importedKeys = metaData.getImportedKeys(catalog, schemaName, tableName)) {
+            while (importedKeys.next()) {
+                keyFieldTypes.putIfAbsent(importedKeys.getString("FKCOLUMN_NAME"),
+                        FieldType.foreign_key);
+            }
+        }
     }
 
     protected DatabaseMetaData getDatabaseMetaData(ConnectInfo connectionInfo) throws SQLException {

@@ -145,6 +145,9 @@ export type MsgDataType = {
   queryText: string;
   response: PluginResonseType;
   parseInfos?: ChatContextType[];
+  /** 历史消息携带的解析终态：FAILED 时配合 parseErrorMsg 展示失败原因而不是误报“数据库繁忙”（issue #53） */
+  parseState?: ParseStateEnum;
+  parseErrorMsg?: string;
   queryTimeCost?: number;
   similarQueries: SimilarQuestionType[];
   recommendedDimensions: DrillDownDimensionType[];
@@ -164,6 +167,8 @@ export type ParseDataType = {
   queryId: number;
   queryText: string;
   state: ParseStateEnum;
+  /** 解析失败原因（state=FAILED 时有值，issue #53） */
+  errorMsg?: string;
   selectedParses: ChatContextType[];
   candidateParses: ChatContextType[];
   similarSolvedQuery: SimilarQuestionType[];
@@ -233,6 +238,9 @@ export type HistoryMsgItemType = {
   feedback: string;
   score: number;
   similarQueries: SimilarQuestionType[];
+  /** 后端持久化的解析终态（issue #53） */
+  parseState?: ParseStateEnum;
+  parseErrorMsg?: string;
 };
 
 export type HistoryType = {

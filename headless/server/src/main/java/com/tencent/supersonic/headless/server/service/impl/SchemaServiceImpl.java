@@ -500,4 +500,10 @@ public class SchemaServiceImpl implements SchemaService {
         return modelService.getItemDate(dimension, metric);
     }
 
+    @Override
+    public void evictCache() {
+        dataSetSchemaCache.invalidateAll();
+        semanticSchemaCache.invalidateAll();
+    }
+
 }

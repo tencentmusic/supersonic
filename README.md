@@ -84,6 +84,28 @@ SuperSonic comes with sample semantic models as well as chat conversations that 
 - Run script "assembly/bin/supersonic-daemon.sh start" to start a standalone Java service
 - Visit http://localhost:9080 in the browser to start exploration
 
+### Database schema upgrade for existing deployments
+
+If you upgrade an existing database volume (created by an older version) to the current code, the schema may drift from `launchers/standalone/src/main/resources/db/schema-postgres.sql` (e.g. missing columns or outdated indexes). For PostgreSQL:
+
+- Run the migration script once: `psql -h <host> -U <user> -d <database> -f launchers/standalone/src/main/resources/config.update/sql-update-postgres.sql` (statements are idempotent).
+- Optionally verify alignment first with `scripts/pg-schema-check.sh` (compares `schema-postgres.sql` against `information_schema` and prints difference list with ALTER suggestions).
+- MySQL deployments keep using the existing `config.update/sql-update-mysql.sql`.
+
+## LLM timeout and retries (intent parsing failure troubleshooting)
+
+ChatBI intent parsing generates S2SQL with a large language model. When the LLM call itself fails (timeout, network, authentication, etc.), the parse returns a FAILED terminal state with the real reason (the frontend shows "intent parsing failed + reason" instead of spinning forever), and the terminal state is persisted to `s2_chat_query.parse_state` / `parse_error_msg` (run the `config.update/sql-update-*.sql` migration on existing databases).
+
+Related knobs:
+
+| Setting | Where | Default | Description |
+|---|---|---|---|
+| Timeout (seconds) | Model management → edit LLM (`ChatModelConfig.timeOut`) | 60 | Per-request HTTP timeout against the LLM |
+| HTTP retries | `ChatModelConfig.maxRetries` (no UI field, stored in `s2_chat_model.config`) | 3 | langchain4j client retries per failed request (timeout / 5xx, etc.) |
+| Parse recall rounds | `s2.recall.max.retries` (see `launchers/standalone/src/main/resources/s2-config.yaml`) | 3 | Extra rounds with higher temperature when the LLM answers with unusable SQL; a failed LLM call does not consume rounds |
+
+Worst-case duration: when the LLM call fails, parsing lasts at most `timeOut × maxRetries`; when the LLM answers but the SQL is unusable, ≈ `timeOut × maxRetries × s2.recall.max.retries`. The frontend request timeout is 120s (chat-sdk `REQUEST_TIMEOUT_MS`); keep `timeOut × maxRetries` below it (e.g. timeOut=30, maxRetries=3 → 90s), otherwise the frontend times out first and shows a "parse request timeout" tip (still never spins forever).
+
 ## Build and Development
 
 Please refer to project [Docs](https://supersonicbi.github.io/docs/%E7%B3%BB%E7%BB%9F%E9%83%A8%E7%BD%B2/%E6%BA%90%E7%A0%81%E7%BC%96%E8%AF%91%E9%83%A8%E7%BD%B2/). 

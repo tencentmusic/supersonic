@@ -146,8 +146,12 @@ public class NL2SQLParser implements ChatQueryParser {
             addDynamicExemplars(parseContext, queryNLReq);
             doParse(queryNLReq, parseContext.getResponse());
 
-            // try again with all semantic fields passed to LLM
-            if (parseContext.getResponse().getState().equals(ParseResp.ParseState.FAILED)) {
+            // try again with all semantic fields passed to LLM, but only when the LLM actually
+            // answered:
+            // 调用本身失败（超时/网络/鉴权）时换提示词再来一轮只会再耗一次 timeOut × maxRetries，不可能成功（issue #53）
+            if (parseContext.getResponse().getState().equals(ParseResp.ParseState.FAILED)
+                    && !ParseResp.ErrorType.LLM_CALL_FAILED
+                            .equals(parseContext.getResponse().getErrorType())) {
                 queryNLReq.setSelectedParseInfo(null);
                 queryNLReq.setMapModeEnum(MapModeEnum.ALL);
                 doParse(queryNLReq, parseContext.getResponse());
@@ -164,6 +168,7 @@ public class NL2SQLParser implements ChatQueryParser {
         resp.setState(parseResp.getState());
         resp.setParseTimeCost(parseResp.getParseTimeCost());
         resp.setErrorMsg(parseResp.getErrorMsg());
+        resp.setErrorType(parseResp.getErrorType());
     }
 
     private void rewriteMultiTurn(ParseContext parseContext, QueryNLReq queryNLReq) {

@@ -67,7 +67,7 @@
                </if>
                order by chat_id desc
             ) a
-            limit #{start}, #{limit}
+            limit #{limit} offset #{start}
         ) q2 on q1.chat_id = q2.chat_id
         where agent_id = ${agentId} and score = 5
     </select>

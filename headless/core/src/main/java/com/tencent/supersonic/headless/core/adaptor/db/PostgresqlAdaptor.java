@@ -11,17 +11,49 @@ import lombok.extern.slf4j.Slf4j;
 import net.sf.jsqlparser.expression.StringValue;
 import net.sf.jsqlparser.expression.operators.relational.ExpressionList;
 
+import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.UnaryOperator;
 
 @Slf4j
 public class PostgresqlAdaptor extends BaseDbAdaptor {
+
+    /** 库/schema 列表按客户端惯例排除系统 schema 与模板库（postgres 本身保留） */
+    @Override
+    public List<String> getDBs(ConnectInfo connectionInfo, String catalog) throws SQLException {
+        return SystemDbFilter.filterPostgres(super.getDBs(connectionInfo, catalog),
+                queryTemplateDbNames(connectionInfo));
+    }
+
+    /** 查询 datistemplate=true 的模板库名，查询失败时返回空集合退化为仅按名称过滤 */
+    private Set<String> queryTemplateDbNames(ConnectInfo connectionInfo) {
+        Set<String> templates = new HashSet<>();
+        try (Connection con = getConnection(connectionInfo);
+                Statement st = con.createStatement();
+                ResultSet rs = st.executeQuery(
+                        "SELECT datname FROM pg_catalog.pg_database WHERE datistemplate")) {
+            while (rs.next()) {
+                String name = rs.getString(1);
+                if (name != null) {
+                    templates.add(name);
+                }
+            }
+        } catch (SQLException e) {
+            log.warn("query postgres template databases failed, "
+                    + "fall back to name based filtering", e);
+        }
+        return templates;
+    }
+
 
     @Override
     public String getDateFormat(String dateType, String dateFormat, String column) {
@@ -111,6 +143,7 @@ public class PostgresqlAdaptor extends BaseDbAdaptor {
             FieldType fieldType = classifyColumnType(dataType);
             dbColumns.add(new DBColumn(columnName, dataType, remarks, fieldType));
         }
+        applyKeyMetadata(connectInfo, null, schemaName, tableName, dbColumns);
         return dbColumns;
     }
 

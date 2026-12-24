@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS `s2_domain` (
     `name` varchar(255) DEFAULT NULL  , -- domain name
     `biz_name` varchar(255) DEFAULT NULL  , -- internal name
     `parent_id` INT DEFAULT '0'  , -- parent domain ID
+    `description` varchar(500) DEFAULT NULL  , -- domain description
     `status` INT NOT NULL  ,
     `created_at` TIMESTAMP DEFAULT NULL  ,
     `created_by` varchar(100) DEFAULT NULL  ,
@@ -302,3 +303,37 @@ CREATE TABLE IF NOT EXISTS `s2_tag_object` (
 COMMENT ON TABLE s2_tag IS 'tag object information';
 
 
+CREATE TABLE IF NOT EXISTS `s2_mcp_token` (
+   `id` INT NOT NULL AUTO_INCREMENT,
+   `name` varchar(128) NOT NULL,
+   `token` varchar(128) NOT NULL,
+   `database_ids` text DEFAULT NULL,
+   `status` INT NOT NULL DEFAULT 1, -- 1 enabled, 2 disabled
+   `created_at` TIMESTAMP NOT NULL,
+   `created_by` varchar(100) NOT NULL,
+   `updated_at` TIMESTAMP NOT NULL,
+   `updated_by` varchar(100) NOT NULL,
+   PRIMARY KEY (`id`),
+   CONSTRAINT uk_mcp_token UNIQUE (`token`)
+);
+COMMENT ON TABLE s2_mcp_token IS 'mcp token table';
+
+CREATE TABLE IF NOT EXISTS `s2_datasource_table_schema` (
+   `id` INT NOT NULL AUTO_INCREMENT,
+   `database_id` INT NOT NULL,
+   `catalog_name` varchar(255) NOT NULL DEFAULT '',
+   `db_name` varchar(255) NOT NULL,
+   `table_name` varchar(255) NOT NULL,
+   `column_defs` text DEFAULT NULL,
+   `column_count` INT NOT NULL DEFAULT 0,
+   `synced_at` TIMESTAMP NOT NULL,
+   `synced_by` varchar(100) NOT NULL,
+   `created_at` TIMESTAMP NOT NULL,
+   `created_by` varchar(100) NOT NULL,
+   `updated_at` TIMESTAMP NOT NULL,
+   `updated_by` varchar(100) NOT NULL,
+   PRIMARY KEY (`id`),
+   CONSTRAINT uk_datasource_table_schema UNIQUE (`database_id`, `catalog_name`, `db_name`,
+   `table_name`)
+);
+COMMENT ON TABLE s2_datasource_table_schema IS 'datasource table schema table';

@@ -66,7 +66,7 @@ public class ModelServiceImpl implements ModelService {
     private final ApplicationEventPublisher eventPublisher;
 
     ExecutorService executor =
-            new ThreadPoolExecutor(0, 5, 5L, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+            new ThreadPoolExecutor(5, 5, 5L, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
 
     public ModelServiceImpl(ModelRepository modelRepository, DatabaseService databaseService,
             @Lazy DimensionService dimensionService, @Lazy MetricService metricService,
@@ -92,8 +92,7 @@ public class ModelServiceImpl implements ModelService {
         ModelDO modelDO = ModelConverter.convert(modelReq, user);
         modelRepository.createModel(modelDO);
         // create or update dimension
-        List<DimensionReq> dimensionReqs = ModelConverter.convertDimensionList(modelDO);
-        dimensionService.alterDimensionBatch(dimensionReqs, modelDO.getId(), user);
+        dimensionService.alterDimensionBatch(modelDO, user);
         // create or update metric
         List<MetricReq> metricReqs = ModelConverter.convertMetricList(modelDO);
         metricService.alterMetricBatch(metricReqs, modelDO.getId(), user);
@@ -106,10 +105,14 @@ public class ModelServiceImpl implements ModelService {
         List<ModelResp> modelResps = Lists.newArrayList();
         Map<String, ModelSchema> modelSchemaMap = buildModelSchema(modelBuildReq);
         for (Map.Entry<String, ModelSchema> entry : modelSchemaMap.entrySet()) {
-            ModelReq modelReq =
-                    ModelConverter.convert(entry.getValue(), modelBuildReq, entry.getKey());
-            ModelResp modelResp = createModel(modelReq, user);
-            modelResps.add(modelResp);
+            try {
+                ModelReq modelReq =
+                        ModelConverter.convert(entry.getValue(), modelBuildReq, entry.getKey());
+                ModelResp modelResp = createModel(modelReq, user);
+                modelResps.add(modelResp);
+            } catch (Exception e) {
+                log.error("Failed to create model for table {}", entry.getKey(), e);
+            }
         }
         return modelResps;
     }
@@ -125,9 +128,8 @@ public class ModelServiceImpl implements ModelService {
         ModelDO modelDO = modelRepository.getModelById(modelReq.getId());
         ModelConverter.convert(modelDO, modelReq, user);
         modelRepository.updateModel(modelDO);
-        // create or update dimension
-        List<DimensionReq> dimensionReqs = ModelConverter.convertDimensionList(modelDO);
-        dimensionService.alterDimensionBatch(dimensionReqs, modelDO.getId(), user);
+        // reconcile dimension rows with the embedded modelDetail (insert / update / delete)
+        dimensionService.alterDimensionBatch(modelDO, user);
         // create or update metric
         List<MetricReq> metricReqs = ModelConverter.convertMetricList(modelDO);
         metricService.alterMetricBatch(metricReqs, modelDO.getId(), user);
@@ -227,11 +229,22 @@ public class ModelServiceImpl implements ModelService {
             throws SQLException {
         List<DbSchema> dbSchemas = getDbSchemes(modelBuildReq);
         Map<String, ModelSchema> modelSchemaMap = new ConcurrentHashMap<>();
-        CompletableFuture.allOf(dbSchemas.stream()
-                .map(dbSchema -> CompletableFuture.runAsync(
-                        () -> doBuild(modelBuildReq, dbSchema, dbSchemas, modelSchemaMap),
-                        executor))
-                .toArray(CompletableFuture[]::new)).join();
+        try {
+            CompletableFuture.allOf(dbSchemas.stream()
+                    .map(dbSchema -> CompletableFuture.runAsync(
+                            () -> doBuild(modelBuildReq, dbSchema, dbSchemas, modelSchemaMap),
+                            executor))
+                    .toArray(CompletableFuture[]::new)).join();
+        } catch (CompletionException e) {
+            Throwable cause = e.getCause() != null ? e.getCause() : e;
+            if (cause instanceof RuntimeException) {
+                throw (RuntimeException) cause;
+            }
+            if (cause instanceof Error) {
+                throw (Error) cause;
+            }
+            throw e;
+        }
         return modelSchemaMap;
     }
 
@@ -242,7 +255,34 @@ public class ModelServiceImpl implements ModelService {
         for (SemanticModeller semanticModeller : semanticModellers) {
             semanticModeller.build(curSchema, dbSchemas, modelSchema, modelBuildReq);
         }
+        ModelSchema edited = modelBuildReq.getModelSchema();
+        if (edited != null) {
+            applyModelSchemaOverrides(modelSchema, edited);
+        }
         modelSchemaMap.put(curSchema.getTable(), modelSchema);
+    }
+
+    private void applyModelSchemaOverrides(ModelSchema generated, ModelSchema edited) {
+        if (generated.getSemanticColumns() == null || generated.getSemanticColumns().isEmpty()) {
+            generated.setName(edited.getName());
+            generated.setBizName(edited.getBizName());
+            generated.setDescription(edited.getDescription());
+            generated.setSemanticColumns(edited.getSemanticColumns());
+            return;
+        }
+        if (edited.getName() != null) {
+            generated.setName(edited.getName());
+        }
+        if (edited.getBizName() != null) {
+            generated.setBizName(edited.getBizName());
+        }
+        if (edited.getDescription() != null) {
+            generated.setDescription(edited.getDescription());
+        }
+        if (edited.getSemanticColumns() == null || edited.getSemanticColumns().isEmpty()) {
+            return;
+        }
+        generated.setSemanticColumns(new ArrayList<>(edited.getSemanticColumns()));
     }
 
     private List<DbSchema> getDbSchemes(ModelBuildReq modelBuildReq) throws SQLException {
@@ -532,30 +572,8 @@ public class ModelServiceImpl implements ModelService {
         ModelDO modelDO = getModelDO(modelId);
         ModelDetail modelDetail = JsonUtil.toObject(modelDO.getModelDetail(), ModelDetail.class);
         if (!CollectionUtils.isEmpty(dimensionReqList)) {
-            dimensionReqList.forEach(dimensionReq -> {
-                Optional<Dimension> dimOptional = modelDetail.getDimensions().stream().filter(
-                        dimension -> dimension.getBizName().equals(dimensionReq.getBizName()))
-                        .findFirst();
-                String dateFormat = null;
-                if (dimensionReq.getExt().containsKey(DIMENSION_TIME_FORMAT)) {
-                    dateFormat = (String) dimensionReq.getExt().get(DIMENSION_TIME_FORMAT);
-                }
-                if (dimOptional.isPresent()) {
-                    Dimension dimension = dimOptional.get();
-                    dimension.setExpr(dimensionReq.getExpr());
-                    dimension.setName(dimensionReq.getName());
-                    dimension.setType(DimensionType.valueOf(dimensionReq.getType()));
-                    dimension.setDescription(dimensionReq.getDescription());
-                    dimension.setDateFormat(dateFormat);
-                } else {
-                    Dimension dimension = Dimension.builder().name(dimensionReq.getName())
-                            .bizName(dimensionReq.getBizName()).expr(dimensionReq.getExpr())
-                            .type(DimensionType.valueOf(dimensionReq.getType()))
-                            .dateFormat(dateFormat).description(dimensionReq.getDescription())
-                            .build();
-                    modelDetail.getDimensions().add(dimension);
-                }
-            });
+            dimensionReqList.forEach(dimensionReq -> syncDimensionIntoModelDetail(modelDetail,
+                    dimensionReq, null, null, null));
         }
 
         if (!CollectionUtils.isEmpty(metricReqList)) {
@@ -582,6 +600,100 @@ public class ModelServiceImpl implements ModelService {
 
         modelDO.setModelDetail(JsonUtil.toString(modelDetail));
         modelRepository.updateModel(modelDO);
+    }
+
+    @Override
+    public void syncDimensionToModelDetail(Long modelId, DimensionReq dimensionReq,
+            String oldBizName, String oldName, String oldExpr, User user) {
+        ModelDO modelDO = getModelDO(modelId);
+        ModelDetail modelDetail = JsonUtil.toObject(modelDO.getModelDetail(), ModelDetail.class);
+        syncDimensionIntoModelDetail(modelDetail, dimensionReq, oldBizName, oldName, oldExpr);
+        modelDO.setModelDetail(JsonUtil.toString(modelDetail));
+        modelRepository.updateModel(modelDO);
+    }
+
+    /**
+     * 把维度同步进模型内嵌 modelDetail（issue #32 子项②）。匹配顺序：新 bizName → 旧 bizName → 新 name →
+     * 旧 name → 新 expr → 旧 expr；命中即原位更新（含 bizName，消除“改名后内嵌残留旧条目/追加重复条目”
+     * 导致的两处表示不一致，以及后续 update_model 从残留旧条目回写旧行）；未命中才追加新条目。
+     */
+    private void syncDimensionIntoModelDetail(ModelDetail modelDetail, DimensionReq dimensionReq,
+            String oldBizName, String oldName, String oldExpr) {
+        Dimension dimension = findEmbeddedDimension(modelDetail, dimensionReq, oldBizName, oldName,
+                oldExpr);
+        String dateFormat = null;
+        if (dimensionReq.getExt() != null
+                && dimensionReq.getExt().containsKey(DIMENSION_TIME_FORMAT)) {
+            dateFormat = (String) dimensionReq.getExt().get(DIMENSION_TIME_FORMAT);
+        }
+        DimensionType targetType = resolveDimensionType(dimensionReq, dimension);
+        if (dimension == null) {
+            dimension = Dimension.builder().name(dimensionReq.getName())
+                    .bizName(dimensionReq.getBizName()).expr(dimensionReq.getExpr())
+                    .type(targetType).dateFormat(dateFormat)
+                    .description(dimensionReq.getDescription()).build();
+            modelDetail.getDimensions().add(dimension);
+            return;
+        }
+        dimension.setBizName(dimensionReq.getBizName());
+        dimension.setExpr(dimensionReq.getExpr());
+        dimension.setName(dimensionReq.getName());
+        dimension.setType(targetType);
+        dimension.setDescription(dimensionReq.getDescription());
+        dimension.setDateFormat(dateFormat);
+    }
+
+    private Dimension findEmbeddedDimension(ModelDetail modelDetail, DimensionReq dimensionReq,
+            String oldBizName, String oldName, String oldExpr) {
+        List<Dimension> dimensions = modelDetail.getDimensions();
+        if (CollectionUtils.isEmpty(dimensions)) {
+            return null;
+        }
+        String newBizName = dimensionReq.getBizName();
+        String newName = dimensionReq.getName();
+        String newExpr = dimensionReq.getExpr();
+        for (Dimension dimension : dimensions) {
+            if (StringUtils.isNotBlank(newBizName) && newBizName.equals(dimension.getBizName())) {
+                return dimension;
+            }
+        }
+        for (Dimension dimension : dimensions) {
+            if (StringUtils.isNotBlank(oldBizName) && oldBizName.equals(dimension.getBizName())) {
+                return dimension;
+            }
+        }
+        for (Dimension dimension : dimensions) {
+            if (StringUtils.isNotBlank(newName) && newName.equals(dimension.getName())) {
+                return dimension;
+            }
+        }
+        for (Dimension dimension : dimensions) {
+            if (StringUtils.isNotBlank(oldName) && oldName.equals(dimension.getName())) {
+                return dimension;
+            }
+        }
+        for (Dimension dimension : dimensions) {
+            if (StringUtils.isNotBlank(newExpr) && newExpr.equals(dimension.getExpr())) {
+                return dimension;
+            }
+        }
+        for (Dimension dimension : dimensions) {
+            if (StringUtils.isNotBlank(oldExpr) && oldExpr.equals(dimension.getExpr())) {
+                return dimension;
+            }
+        }
+        return null;
+    }
+
+    private DimensionType resolveDimensionType(DimensionReq dimensionReq, Dimension existing) {
+        if (StringUtils.isBlank(dimensionReq.getType())) {
+            return existing == null ? DimensionType.categorical : existing.getType();
+        }
+        try {
+            return DimensionType.valueOf(dimensionReq.getType());
+        } catch (IllegalArgumentException e) {
+            return existing == null ? DimensionType.categorical : existing.getType();
+        }
     }
 
     @Override

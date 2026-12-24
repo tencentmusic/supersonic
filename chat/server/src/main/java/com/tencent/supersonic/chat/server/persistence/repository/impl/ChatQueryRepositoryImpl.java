@@ -21,6 +21,7 @@ import com.tencent.supersonic.common.pojo.QueryColumn;
 import com.tencent.supersonic.common.util.JsonUtil;
 import com.tencent.supersonic.common.util.PageUtils;
 import com.tencent.supersonic.headless.api.pojo.SemanticParseInfo;
+import com.tencent.supersonic.headless.api.pojo.response.ParseResp;
 import com.tencent.supersonic.headless.api.pojo.response.ParseTimeCostResp;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -150,10 +151,20 @@ public class ChatQueryRepositoryImpl implements ChatQueryRepository {
         chatQueryDO.setAgentId(chatParseReq.getAgentId());
         chatQueryDO.setQueryResult("{}");
         chatQueryDO.setQueryState(1);
+        // 解析终态从 PENDING 开始，解析完成后由 updateParseResult 落 COMPLETED / FAILED（issue #53）
+        chatQueryDO.setParseState(ParseResp.ParseState.PENDING.name());
         try {
             chatQueryDOMapper.insert(chatQueryDO);
         } catch (Exception e) {
-            log.info("database insert has an exception:{}", e.toString());
+            // 不吞插入异常（issue #63）：吞掉后返回 null questionId，解析会继续走并把
+            // question_id=null 写进 s2_chat_parse 撞 NOT NULL。存量库升级后缺列（未执行
+            // config.update 下对应方言的 sql-update 迁移脚本）是典型触发场景，向上传播带根因的错误。
+            log.error("create chat query insert failed, chatId:{}, queryText:{}",
+                    chatParseReq.getChatId(), chatParseReq.getQueryText(), e);
+            throw new RuntimeException(String.format(
+                    "s2_chat_query 插入失败，无法创建会话记录：%s。若在版本升级后出现，"
+                            + "请检查存量库是否执行了 config.update 下对应方言的 sql-update 迁移脚本",
+                    e.getMessage()), e);
         }
         return chatQueryDO.getQuestionId();
     }

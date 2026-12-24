@@ -268,7 +268,7 @@ const ModelCreateForm: React.FC<CreateFormProps> = ({
     if (!saveState && currentStep < 1) {
       forward();
     } else {
-      const { catalog ,dbName, tableName } = submitForm;
+      const { catalog, dbName, tableName } = submitForm;
       const queryParams = {
         ...submitForm,
         databaseId: databaseId || modelItem?.databaseId || formDatabaseId,
@@ -278,7 +278,12 @@ const ModelCreateForm: React.FC<CreateFormProps> = ({
         modelDetail: {
           ...submitForm,
           queryType: basicInfoFormMode === 'fast' ? 'table_query' : 'sql_query',
-          tableQuery: catalog && dbName && tableName ? `${catalog}.${dbName}.${tableName}` : (dbName && tableName ? `${dbName}.${tableName}` : ''),
+          tableQuery:
+            catalog && dbName && tableName
+              ? `${catalog}.${dbName}.${tableName}`
+              : dbName && tableName
+              ? `${dbName}.${tableName}`
+              : '',
           sqlQuery: sql,
           sqlVariables: sqlParams,
         },
@@ -299,9 +304,7 @@ const ModelCreateForm: React.FC<CreateFormProps> = ({
       return;
     }
 
-    const fieldMap = new Map(
-      fieldsClassifyList.map(field => [field.fieldName, field])
-    );
+    const fieldMap = new Map(fieldsClassifyList.map((field) => [field.fieldName, field]));
     columns.forEach((item: IDataSource.IExecuteSqlColumn) => {
       const { type, nameEn, comment } = item;
       const existingField = fieldMap.get(nameEn);
@@ -439,7 +442,12 @@ const ModelCreateForm: React.FC<CreateFormProps> = ({
     setFields(result);
   };
 
-  const queryTableColumnList = async (databaseId: number, catalog: string, dbName: string, tableName: string) => {
+  const queryTableColumnList = async (
+    databaseId: number,
+    catalog: string,
+    dbName: string,
+    tableName: string,
+  ) => {
     const { code, data, msg } = await getColumns(databaseId, catalog, dbName, tableName);
     if (code === 200) {
       const list = data || [];
