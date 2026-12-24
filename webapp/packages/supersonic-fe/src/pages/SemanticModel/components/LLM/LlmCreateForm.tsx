@@ -100,7 +100,9 @@ const LlmCreateForm: ForwardRefRenderFunction<any, Props> = ({ llmItem, onSubmit
   const testLlmConnection = async () => {
     const values = await form.validateFields();
     setTestLoading(true);
+    // 编辑场景下 apiKey 不再回显（服务端脱敏）：携带 id 让服务端按库内原值补齐后拨测
     const { code, data } = await testLLMConn({
+      id: llmItem?.id,
       ...values,
     });
     setTestLoading(false);

@@ -13,6 +13,7 @@ import com.tencent.supersonic.common.pojo.DimensionConstants;
 import com.tencent.supersonic.common.pojo.User;
 import com.tencent.supersonic.common.pojo.enums.FilterOperatorEnum;
 import com.tencent.supersonic.common.pojo.enums.StatusEnum;
+import com.tencent.supersonic.common.service.ChatModelService;
 import com.tencent.supersonic.common.service.EmbeddingService;
 import com.tencent.supersonic.demo.S2VisitsDemo;
 import com.tencent.supersonic.headless.api.pojo.Dimension;
@@ -87,8 +88,8 @@ public class McpServerTest extends BaseApplication {
             "update_model_relation", "delete_model_relation", "list_table_schemas",
             "get_table_schema", "sync_table_schemas", "delete_table_schema", "list_domains",
             "create_domain", "update_domain", "list_datasets", "create_dataset", "update_dataset",
-            "delete_dataset", "list_agents", "create_agent", "update_agent", "update_agent_status",
-            "bind_agent_datasets", "delete_agent");
+            "delete_dataset", "list_chat_models", "list_agents", "create_agent", "update_agent",
+            "update_agent_status", "bind_agent_datasets", "delete_agent");
 
     @LocalServerPort
     private int port;
@@ -128,6 +129,9 @@ public class McpServerTest extends BaseApplication {
 
     @Autowired
     private TokenService tokenService;
+
+    @Autowired
+    private ChatModelService chatModelService;
 
     @Autowired
     private DataSourceProperties dataSourceProperties;
@@ -224,6 +228,15 @@ public class McpServerTest extends BaseApplication {
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
                 .header("Authorization", "Bearer " + adminJwt()).DELETE().build();
         return send(request);
+    }
+
+    private String rawGet(String path) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .header("Authorization", "Bearer " + adminJwt()).GET().build();
+        HttpResponse<String> response =
+                httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode(), response.body());
+        return response.body();
     }
 
     private Map<String, Object> send(HttpRequest request) throws Exception {
@@ -3056,6 +3069,90 @@ public class McpServerTest extends BaseApplication {
                                     .map(d -> d.getBizName() + "/" + d.getName() + "/isCreate="
                                             + d.getIsCreateDimension())
                                     .collect(Collectors.joining(", ")));
+        }
+    }
+
+    /**
+     * issue #59：list_chat_models 白名单回显；REST getModelList/创建/更新响应与 MCP agent 回显均不得出现 apiKey
+     * 字段（整体缺位而非打码）；REST 更新空秘钥 = 保留库内原值，非空才覆盖。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testListChatModelsAndApiKeyNeverReturned() throws Exception {
+        String suffix = String.valueOf(System.currentTimeMillis());
+        String originalApiKey = "sk-test-" + suffix;
+
+        // REST 创建带 apiKey 的模型：创建响应不回显 apiKey
+        Map<String, Object> createResp = apiPost("/api/chat/model",
+                Map.of("name", "MCP模型" + suffix, "description", "模型脱敏回归", "config",
+                        Map.of("provider", "OPEN_AI", "baseUrl", "https://api.openai.com/v1",
+                                "apiKey", originalApiKey, "modelName", "gpt-4o-mini")));
+        assertEquals(200, createResp.get("code"), String.valueOf(createResp));
+        Map<String, Object> created = (Map<String, Object>) createResp.get("data");
+        Integer modelId = ((Number) created.get("id")).intValue();
+        cleanups.add(() -> chatModelService.deleteChatModel(modelId, DataUtils.getUser()));
+        assertFalse(objectMapper.writeValueAsString(created).contains("apiKey"),
+                "创建响应不应包含 apiKey: " + createResp);
+
+        // REST getModelList：原始响应体不出现 apiKey 字段
+        String rawList = rawGet("/api/chat/model/getModelList");
+        assertFalse(rawList.contains("apiKey"), "getModelList 响应不应包含 apiKey 字段: " + rawList);
+
+        // REST 更新：空/缺位 apiKey = 保留库内原值
+        Map<String, Object> blankKeyUpdate = apiPut("/api/chat/model",
+                Map.of("id", modelId, "name", "MCP模型" + suffix, "config",
+                        Map.of("provider", "OPEN_AI", "baseUrl", "https://api.openai.com/v2",
+                                "modelName", "gpt-4o-mini")));
+        assertEquals(200, blankKeyUpdate.get("code"), String.valueOf(blankKeyUpdate));
+        assertEquals(originalApiKey, chatModelService.getChatModel(modelId).getConfig().getApiKey(),
+                "空秘钥保存不应覆盖库内 apiKey");
+
+        // REST 更新：非空 apiKey = 正常覆盖
+        String rotatedApiKey = "sk-rotated-" + suffix;
+        Map<String, Object> keyedUpdate = apiPut("/api/chat/model",
+                Map.of("id", modelId, "config",
+                        Map.of("provider", "OPEN_AI", "apiKey", rotatedApiKey, "baseUrl",
+                                "https://api.openai.com/v2", "modelName", "gpt-4o-mini")));
+        assertEquals(200, keyedUpdate.get("code"), String.valueOf(keyedUpdate));
+        assertEquals(rotatedApiKey, chatModelService.getChatModel(modelId).getConfig().getApiKey(),
+                "非空秘钥保存应覆盖库内 apiKey");
+
+        // MCP list_chat_models：白名单字段输出，无 apiKey（token 需绑定至少一个数据源，list_chat_models 不受数据源范围影响）
+        String token = createToken("chat-model-token-" + suffix,
+                List.of(demoMetadata().getDatabaseId()));
+        try (McpSyncClient client = streamableClient(token)) {
+            assertNotNull(client.initialize());
+            CallToolResult listResult = callTool(client, "list_chat_models", Map.of());
+            assertFalse(isError(listResult), textOf(listResult));
+            String text = textOf(listResult);
+            assertFalse(text.contains("apiKey"), "list_chat_models 不应返回 apiKey: " + text);
+            List<Map<String, Object>> models = parseList(text);
+            assertFalse(models.isEmpty(), "list_chat_models 应至少返回 demo 模型");
+            Map<String, Object> target = models.stream()
+                    .filter(item -> ("MCP模型" + suffix).equals(item.get("name"))).findFirst()
+                    .orElseThrow(() -> new AssertionError("list_chat_models 应包含新建模型: " + text));
+            assertEquals(Set.of("id", "name", "description", "provider", "modelName", "isOpen"),
+                    target.keySet(), "白名单字段: " + target);
+            assertEquals("OPEN_AI", target.get("provider"));
+            assertEquals("gpt-4o-mini", target.get("modelName"));
+
+            CallToolResult filtered =
+                    callTool(client, "list_chat_models", Map.of("keyword", "MCP模型" + suffix));
+            assertFalse(isError(filtered), textOf(filtered));
+            List<Map<String, Object>> filteredModels = parseList(textOf(filtered));
+            assertEquals(1, filteredModels.size(), "keyword 过滤应命中新建模型: " + textOf(filtered));
+        }
+
+        // agent 写操作回显：apiKey 与 chatModelConfig 整体缺位
+        try (McpSyncClient client = streamableClient(token)) {
+            assertNotNull(client.initialize());
+            Map<String, Object> agent = createAgentViaMcp(client,
+                    Map.of("name", "MCP脱敏助理" + suffix, "chatAppConfig", Map.of("s2agent",
+                            Map.of("name", "nl2sql", "enable", true, "chatModelId", modelId))));
+            String echoJson = objectMapper.writeValueAsString(agent.get("chatAppConfig"));
+            assertFalse(echoJson.contains("apiKey"), "agent 回显不应包含 apiKey: " + echoJson);
+            assertFalse(echoJson.contains("chatModelConfig"),
+                    "agent 回显不应包含 chatModelConfig: " + echoJson);
         }
     }
 
