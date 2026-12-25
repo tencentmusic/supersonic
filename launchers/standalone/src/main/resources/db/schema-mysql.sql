@@ -142,7 +142,7 @@ CREATE TABLE IF NOT EXISTS `s2_chat_statistics` (
                                                     `question_id` bigint(20) NOT NULL,
     `chat_id` bigint(20) NOT NULL,
     `user_name` varchar(150) DEFAULT NULL,
-    `query_text` varchar(200) DEFAULT NULL,
+    `query_text` varchar(500) DEFAULT NULL,
     `interface_name` varchar(100) DEFAULT NULL,
     `cost` int(6) DEFAULT '0',
     `type` int(11) DEFAULT NULL,
