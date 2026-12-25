@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS `s2_chat` (
     `create_time` datetime DEFAULT NULL,
     `last_time` datetime DEFAULT NULL,
     `creator` varchar(30) DEFAULT NULL,
-    `last_question` varchar(200) DEFAULT NULL,
+    `last_question` varchar(500) DEFAULT NULL,
     `is_delete` tinyint DEFAULT '0' COMMENT 'is deleted',
     `is_top` tinyint DEFAULT '0' COMMENT 'is top',
     PRIMARY KEY (`chat_id`)
