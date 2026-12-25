@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS s2_chat (
     create_time timestamp DEFAULT NULL,
     last_time timestamp DEFAULT NULL,
     creator varchar(30) DEFAULT NULL,
-    last_question varchar(200) DEFAULT NULL,
+    last_question varchar(500) DEFAULT NULL,
     is_delete smallint DEFAULT 0,
     is_top smallint DEFAULT 0
 );
@@ -130,7 +130,7 @@ CREATE TABLE IF NOT EXISTS s2_chat_statistics (
     question_id bigint NOT NULL,
     chat_id bigint NOT NULL,
     user_name varchar(150) DEFAULT NULL,
-    query_text varchar(200) DEFAULT NULL,
+    query_text varchar(500) DEFAULT NULL,
     interface_name varchar(100) DEFAULT NULL,
     cost integer DEFAULT 0,
     type integer DEFAULT NULL,
