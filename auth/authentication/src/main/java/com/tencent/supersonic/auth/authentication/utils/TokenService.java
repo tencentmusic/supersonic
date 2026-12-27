@@ -2,6 +2,7 @@ package com.tencent.supersonic.auth.authentication.utils;
 
 
 
+import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 import com.tencent.supersonic.auth.api.authentication.config.AuthenticationConfig;
@@ -19,7 +20,11 @@ import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -29,6 +34,10 @@ import static com.tencent.supersonic.auth.api.authentication.constant.UserConsta
 @Slf4j
 @Component
 public class TokenService {
+
+    private static final String SYS_DB_TOKEN_PREFIX = "SysDbToken:";
+
+    private static final String TOKEN_KEY_ID_HEADER = "kid";
 
     private AuthenticationConfig authenticationConfig;
 
@@ -68,7 +77,6 @@ public class TokenService {
         UserWithPassword appUser = new UserWithPassword(appName);
         appUser.setId(1L);
         appUser.setName(appName);
-        appUser.setPassword("c3VwZXJzb25pY0BiaWNvbdktJJYWw6A3rEmBUPzbn/6DNeYnD+y3mAwDKEMS3KVT");
         appUser.setDisplayName(appName);
         appUser.setIsAdmin(0);
         return generateToken(UserWithPassword.convert(appUser), request);
@@ -94,26 +102,62 @@ public class TokenService {
 
     public Optional<Claims> getClaims(String token, String appKey) {
         try {
-            if (StringUtils.isNotBlank(appKey) && appKey.startsWith("SysDbToken:")) {// 如果是配置的长期令牌，需校验数据库是否存在该配置
-                UserRepository userRepository = ContextUtils.getBean(UserRepository.class);
-                UserTokenDO dbToken =
-                        userRepository.getUserTokenByName(appKey.substring("SysDbToken:".length()));
-                if (dbToken == null || !dbToken.getToken().equals(token.replace("Bearer ", ""))) {
-                    throw new AccessException("Token does not exist :" + appKey);
+            if (isSysDbToken(appKey)) {
+                verifySysDbToken(appKey, token);
+            }
+            for (String tokenSecret : getCandidateTokenSecrets(appKey)) {
+                try {
+                    Claims claims = Jwts.parser()
+                            .setSigningKey(tokenSecret.getBytes(StandardCharsets.UTF_8)).build()
+                            .parseClaimsJws(getTokenString(token)).getBody();
+                    return Optional.of(claims);
+                } catch (Exception ignored) {
+                    // try the next key version, if any
                 }
             }
-            String tokenSecret = getTokenSecret(appKey);
-            Claims claims =
-                    Jwts.parser().setSigningKey(tokenSecret.getBytes(StandardCharsets.UTF_8))
-                            .build().parseClaimsJws(getTokenString(token)).getBody();
-            return Optional.of(claims);
         } catch (Exception e) {
             log.info("can not getClaims from appKey:{} token:{}, please login", appKey, token);
         }
         return Optional.empty();
     }
 
+    private void verifySysDbToken(String appKey, String token) {
+        UserRepository userRepository = ContextUtils.getBean(UserRepository.class);
+        UserTokenDO dbToken =
+                userRepository.getUserTokenByName(appKey.substring(SYS_DB_TOKEN_PREFIX.length()));
+        String presentedToken = getTokenString(token);
+        if (dbToken == null || dbToken.getToken() == null
+                || !MessageDigest.isEqual(dbToken.getToken().getBytes(StandardCharsets.UTF_8),
+                        presentedToken.getBytes(StandardCharsets.UTF_8))) {
+            throw new AccessException("Token does not exist :" + appKey);
+        }
+        if (dbToken.getExpireDateTime() != null && dbToken.getExpireDateTime().before(new Date())) {
+            throw new AccessException("Token is expired :" + appKey);
+        }
+    }
+
+    private List<String> getCandidateTokenSecrets(String appKey) {
+        List<String> secrets = new ArrayList<>();
+        secrets.add(getTokenSecret(appKey));
+        if (isSysDbToken(appKey)) {
+            String previousDefaultSecret = authenticationConfig.getPreviousDefaultTokenSecret();
+            if (StringUtils.isNotBlank(previousDefaultSecret)) {
+                secrets.add(deriveSysDbTokenSecret(appKey.substring(SYS_DB_TOKEN_PREFIX.length()),
+                        previousDefaultSecret));
+            }
+        } else {
+            String previousSecret = authenticationConfig.getPreviousAppKeyToSecretMap().get(appKey);
+            if (StringUtils.isNotBlank(previousSecret)) {
+                secrets.add(previousSecret);
+            }
+        }
+        return secrets;
+    }
+
     private static String getTokenString(String token) {
+        if (token == null) {
+            return "";
+        }
         return token.startsWith(TOKEN_PREFIX)
                 ? token.substring(token.indexOf(TOKEN_PREFIX) + TOKEN_PREFIX.length()).trim()
                 : token.trim();
@@ -123,7 +167,9 @@ public class TokenService {
         Date expirationDate = new Date(expiration);
         String tokenSecret = getTokenSecret(appKey);
 
-        return Jwts.builder().setClaims(claims).setSubject(claims.get(TOKEN_USER_NAME).toString())
+        return Jwts.builder()
+                .setHeaderParam(TOKEN_KEY_ID_HEADER, authenticationConfig.getEffectiveTokenKeyId())
+                .setClaims(claims).setSubject(claims.get(TOKEN_USER_NAME).toString())
                 .setExpiration(expirationDate)
                 .signWith(new SecretKeySpec(tokenSecret.getBytes(StandardCharsets.UTF_8),
                         SignatureAlgorithm.HS512.getJcaName()), SignatureAlgorithm.HS512)
@@ -133,28 +179,46 @@ public class TokenService {
     private String getTokenSecret(String appKey) {
         Map<String, String> appKeyToSecretMap = authenticationConfig.getAppKeyToSecretMap();
         String secret = appKeyToSecretMap.get(appKey);
-        if (StringUtils.isBlank(secret)) {
-            if (StringUtils.isNotBlank(appKey) && appKey.startsWith("SysDbToken:")) { // 是配置的长期令牌
-                String realAppKey = appKey.substring("SysDbToken:".length());
-                String tmp =
-                        "WIaO9YRRVt+7QtpPvyWsARFngnEcbaKBk783uGFwMrbJBaochsqCH62L4Kijcb0sZCYoSsiKGV/zPml5MnZ3uQ==";
-                if (tmp.length() <= realAppKey.length()) {
-                    return realAppKey;
-                } else {
-                    return realAppKey + tmp.substring(realAppKey.length());
-                }
-            }
-            throw new AccessException("get secret from appKey failed :" + appKey);
+        if (StringUtils.isNotBlank(secret)) {
+            return secret;
         }
-        return secret;
+        if (isSysDbToken(appKey)) {
+            String baseSecret = authenticationConfig.getDefaultTokenSecret();
+            if (StringUtils.isBlank(baseSecret)) {
+                throw new AccessException("get default secret from appKey failed :" + appKey);
+            }
+            return deriveSysDbTokenSecret(appKey.substring(SYS_DB_TOKEN_PREFIX.length()),
+                    baseSecret);
+        }
+        throw new AccessException("get secret from appKey failed :" + appKey);
+    }
+
+    private static String deriveSysDbTokenSecret(String tokenName, String baseSecret) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA512");
+            mac.init(new SecretKeySpec(baseSecret.getBytes(StandardCharsets.UTF_8), "HmacSHA512"));
+            byte[] derived =
+                    mac.doFinal((SYS_DB_TOKEN_PREFIX + tokenName).getBytes(StandardCharsets.UTF_8));
+            return Base64.getEncoder().encodeToString(derived);
+        } catch (Exception e) {
+            throw new AccessException("derive token secret failed :" + tokenName);
+        }
+    }
+
+    private static boolean isSysDbToken(String appKey) {
+        return StringUtils.isNotBlank(appKey) && appKey.startsWith(SYS_DB_TOKEN_PREFIX);
     }
 
     public String getAppKey(HttpServletRequest request) {
         String appKey = request.getHeader(authenticationConfig.getTokenHttpHeaderAppKey());
-        if (StringUtils.isBlank(appKey)) {
-            appKey = authenticationConfig.getTokenDefaultAppKey();
+        if (StringUtils.isNotBlank(appKey)) {
+            return appKey;
         }
-        return appKey;
+        // Only fall back to the default appKey when it is explicitly mapped to a secret.
+        if (authenticationConfig.isDefaultAppKeyConfigured()) {
+            return authenticationConfig.getTokenDefaultAppKey();
+        }
+        return null;
     }
 
     public String getDefaultAppKey() {

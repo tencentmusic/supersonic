@@ -5,6 +5,7 @@ import com.tencent.supersonic.auth.api.authentication.config.AuthenticationConfi
 import com.tencent.supersonic.auth.api.authentication.pojo.UserWithPassword;
 import com.tencent.supersonic.auth.api.authentication.service.UserService;
 import com.tencent.supersonic.auth.authentication.utils.TokenService;
+import com.tencent.supersonic.auth.authentication.utils.UserClaimResolver;
 import com.tencent.supersonic.common.pojo.exception.AccessException;
 import com.tencent.supersonic.common.util.ContextUtils;
 import io.jsonwebtoken.Claims;
@@ -66,9 +67,7 @@ public class DefaultAuthenticationInterceptor extends AuthenticationInterceptor 
         String userName = String.valueOf(claims.get(TOKEN_USER_NAME));
         String email = String.valueOf(claims.get(TOKEN_USER_EMAIL));
         String displayName = String.valueOf(claims.get(TOKEN_USER_DISPLAY_NAME));
-        String password = String.valueOf(claims.get(TOKEN_USER_PASSWORD));
-        Integer isAdmin = claims.get(TOKEN_IS_ADMIN) == null ? 0
-                : Integer.parseInt(claims.get(TOKEN_IS_ADMIN).toString());
-        return UserWithPassword.get(userId, userName, displayName, email, password, isAdmin);
+        Integer isAdmin = UserClaimResolver.resolveIsAdmin(userName);
+        return UserWithPassword.get(userId, userName, displayName, email, "", isAdmin);
     }
 }

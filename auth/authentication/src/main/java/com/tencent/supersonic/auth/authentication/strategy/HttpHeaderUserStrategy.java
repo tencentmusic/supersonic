@@ -2,11 +2,14 @@ package com.tencent.supersonic.auth.authentication.strategy;
 
 import com.tencent.supersonic.auth.api.authentication.constant.UserConstants;
 import com.tencent.supersonic.auth.api.authentication.service.UserStrategy;
+import com.tencent.supersonic.auth.authentication.persistence.dataobject.UserDO;
 import com.tencent.supersonic.auth.authentication.utils.TokenService;
+import com.tencent.supersonic.auth.authentication.utils.UserClaimResolver;
 import com.tencent.supersonic.common.pojo.User;
 import io.jsonwebtoken.Claims;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
 
 import java.util.Optional;
@@ -57,8 +60,19 @@ public class HttpHeaderUserStrategy implements UserStrategy {
         String userName = String.valueOf(claims.get(UserConstants.TOKEN_USER_NAME));
         String email = String.valueOf(claims.get(UserConstants.TOKEN_USER_EMAIL));
         String displayName = String.valueOf(claims.get(UserConstants.TOKEN_USER_DISPLAY_NAME));
-        Integer isAdmin = claims.get(UserConstants.TOKEN_IS_ADMIN) == null ? 0
-                : Integer.parseInt(claims.get(UserConstants.TOKEN_IS_ADMIN).toString());
+        UserDO userDO = UserClaimResolver.findUserFromRepository(userName);
+        Integer isAdmin = userDO == null || userDO.getIsAdmin() == null ? 0 : userDO.getIsAdmin();
+        if (userDO != null) {
+            if (userDO.getId() != null) {
+                userId = userDO.getId();
+            }
+            if (StringUtils.isNotBlank(userDO.getDisplayName())) {
+                displayName = userDO.getDisplayName();
+            }
+            if (StringUtils.isNotBlank(userDO.getEmail())) {
+                email = userDO.getEmail();
+            }
+        }
         return User.get(userId, userName, displayName, email, isAdmin);
     }
 

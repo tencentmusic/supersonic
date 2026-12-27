@@ -118,8 +118,9 @@ public class ModelController {
     }
 
     @PostMapping("/buildModelSchema")
-    public Map<String, ModelSchema> buildModelSchema(@RequestBody ModelBuildReq modelBuildReq)
-            throws SQLException {
-        return modelService.buildModelSchema(modelBuildReq);
+    public Map<String, ModelSchema> buildModelSchema(@RequestBody ModelBuildReq modelBuildReq,
+            HttpServletRequest request, HttpServletResponse response) throws SQLException {
+        User user = UserHolder.findUser(request, response);
+        return modelService.buildModelSchema(modelBuildReq, user);
     }
 }

@@ -104,7 +104,7 @@ public class ModelServiceImpl implements ModelService {
     @Override
     public List<ModelResp> createModel(ModelBuildReq modelBuildReq, User user) throws Exception {
         List<ModelResp> modelResps = Lists.newArrayList();
-        Map<String, ModelSchema> modelSchemaMap = buildModelSchema(modelBuildReq);
+        Map<String, ModelSchema> modelSchemaMap = buildModelSchema(modelBuildReq, user);
         for (Map.Entry<String, ModelSchema> entry : modelSchemaMap.entrySet()) {
             ModelReq modelReq =
                     ModelConverter.convert(entry.getValue(), modelBuildReq, entry.getKey());
@@ -223,9 +223,9 @@ public class ModelServiceImpl implements ModelService {
     }
 
     @Override
-    public Map<String, ModelSchema> buildModelSchema(ModelBuildReq modelBuildReq)
+    public Map<String, ModelSchema> buildModelSchema(ModelBuildReq modelBuildReq, User user)
             throws SQLException {
-        List<DbSchema> dbSchemas = getDbSchemes(modelBuildReq);
+        List<DbSchema> dbSchemas = getDbSchemes(modelBuildReq, user);
         Map<String, ModelSchema> modelSchemaMap = new ConcurrentHashMap<>();
         CompletableFuture.allOf(dbSchemas.stream()
                 .map(dbSchema -> CompletableFuture.runAsync(
@@ -245,11 +245,12 @@ public class ModelServiceImpl implements ModelService {
         modelSchemaMap.put(curSchema.getTable(), modelSchema);
     }
 
-    private List<DbSchema> getDbSchemes(ModelBuildReq modelBuildReq) throws SQLException {
+    private List<DbSchema> getDbSchemes(ModelBuildReq modelBuildReq, User user)
+            throws SQLException {
         if (!CollectionUtils.isEmpty(modelBuildReq.getDbSchemas())) {
             return modelBuildReq.getDbSchemas();
         }
-        Map<String, List<DBColumn>> dbColumnMap = databaseService.getDbColumns(modelBuildReq);
+        Map<String, List<DBColumn>> dbColumnMap = databaseService.getDbColumns(modelBuildReq, user);
         return convert(dbColumnMap, modelBuildReq);
     }
 

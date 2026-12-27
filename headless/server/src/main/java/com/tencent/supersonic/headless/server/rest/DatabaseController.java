@@ -79,35 +79,44 @@ public class DatabaseController {
     }
 
     @RequestMapping("/getCatalogs")
-    public List<String> getCatalogs(@RequestParam("id") Long databaseId) throws SQLException {
-        return databaseService.getCatalogs(databaseId);
+    public List<String> getCatalogs(@RequestParam("id") Long databaseId, HttpServletRequest request,
+            HttpServletResponse response) throws SQLException {
+        User user = UserHolder.findUser(request, response);
+        return databaseService.getCatalogs(databaseId, user);
     }
 
     @RequestMapping("/getDbNames")
     public List<String> getDbNames(@RequestParam("id") Long databaseId,
-            @RequestParam(value = "catalog", required = false) String catalog) throws SQLException {
-        return databaseService.getDbNames(databaseId, catalog);
+            @RequestParam(value = "catalog", required = false) String catalog,
+            HttpServletRequest request, HttpServletResponse response) throws SQLException {
+        User user = UserHolder.findUser(request, response);
+        return databaseService.getDbNames(databaseId, catalog, user);
     }
 
     @RequestMapping("/getTables")
     public List<String> getTables(@RequestParam("databaseId") Long databaseId,
             @RequestParam(value = "catalog", required = false) String catalog,
-            @RequestParam("db") String db) throws SQLException {
-        return databaseService.getTables(databaseId, catalog, db);
+            @RequestParam("db") String db, HttpServletRequest request, HttpServletResponse response)
+            throws SQLException {
+        User user = UserHolder.findUser(request, response);
+        return databaseService.getTables(databaseId, catalog, db, user);
     }
 
     @RequestMapping("/getColumnsByName")
     public List<DBColumn> getColumnsByName(@RequestParam("databaseId") Long databaseId,
             @RequestParam(name = "catalog", required = false) String catalog,
-            @RequestParam("db") String db, @RequestParam("table") String table)
-            throws SQLException {
-        return databaseService.getColumns(databaseId, catalog, db, table);
+            @RequestParam("db") String db, @RequestParam("table") String table,
+            HttpServletRequest request, HttpServletResponse response) throws SQLException {
+        User user = UserHolder.findUser(request, response);
+        return databaseService.getColumns(databaseId, catalog, db, table, user);
     }
 
     @PostMapping("/listColumnsBySql")
-    public List<DBColumn> listColumnsBySql(@RequestBody ModelBuildReq modelBuildReq)
-            throws SQLException {
-        return databaseService.getColumns(modelBuildReq.getDatabaseId(), modelBuildReq.getSql());
+    public List<DBColumn> listColumnsBySql(@RequestBody ModelBuildReq modelBuildReq,
+            HttpServletRequest request, HttpServletResponse response) throws SQLException {
+        User user = UserHolder.findUser(request, response);
+        return databaseService.getColumns(modelBuildReq.getDatabaseId(), modelBuildReq.getSql(),
+                user);
     }
 
     @GetMapping("/getDatabaseParameters")

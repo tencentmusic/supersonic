@@ -67,6 +67,9 @@ export SUPERSONIC_JWT_SECRET="$(openssl rand -hex 64)"
 Generate it once, store it privately, and reuse the same value across restarts and instances.
 The startup check rejects missing, malformed, short, or published default secrets.
 Custom configurations can set `s2.authentication.token.appSecret` as `appKey:secret` mappings.
+To rotate keys without downtime, set the new secret in `s2.authentication.token.appSecret`, keep the
+old one temporarily in `s2.authentication.token.previous.appSecret` (same `appKey:secret` format),
+and optionally tag newly issued tokens with `s2.authentication.token.kid`.
 
 ### Online playground
 Visit http://117.72.46.148:9080 to register and experience as a new user. Please do not modify system configurations. We will restart to reset configurations regularly every weekend.

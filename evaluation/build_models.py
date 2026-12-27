@@ -10,8 +10,12 @@ import jwt
 
 def get_authorization():
     exp = time.time() + 100000
-    # secret 请和 com.tencent.supersonic.auth.api.authentication.config.AuthenticationConfig.tokenAppSecret 保持一致
-    secret = "WIaO9YRRVt+7QtpPvyWsARFngnEcbaKBk783uGFwMrbJBaochsqCH62L4Kijcb0sZCYoSsiKGV/zPml5MnZ3uQ=="
+    # 从环境变量读取部署配置的 JWT 签名密钥，避免把密钥硬编码在脚本中
+    secret = os.environ.get("SUPERSONIC_JWT_SECRET")
+    if not secret:
+        raise RuntimeError(
+            "SUPERSONIC_JWT_SECRET environment variable is required and must match the "
+            "s2.authentication.token.appSecret configured on the server")
     token= jwt.encode({"token_user_name": "admin","exp": exp}, secret, algorithm="HS512")
     return "Bearer "+token
 

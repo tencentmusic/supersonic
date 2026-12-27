@@ -36,15 +36,17 @@ public interface DatabaseService {
 
     void deleteDatabase(Long databaseId, User user);
 
-    List<String> getCatalogs(Long id) throws SQLException;
+    List<String> getCatalogs(Long id, User user) throws SQLException;
 
-    List<String> getDbNames(Long id, String catalog) throws SQLException;
+    List<String> getDbNames(Long id, String catalog, User user) throws SQLException;
 
-    List<String> getTables(Long id, String catalog, String db) throws SQLException;
+    List<String> getTables(Long id, String catalog, String db, User user) throws SQLException;
 
-    Map<String, List<DBColumn>> getDbColumns(ModelBuildReq modelBuildReq) throws SQLException;
+    Map<String, List<DBColumn>> getDbColumns(ModelBuildReq modelBuildReq, User user)
+            throws SQLException;
 
-    List<DBColumn> getColumns(Long id, String catalog, String db, String table) throws SQLException;
+    List<DBColumn> getColumns(Long id, String catalog, String db, String table, User user)
+            throws SQLException;
 
-    List<DBColumn> getColumns(Long id, String sql) throws SQLException;
+    List<DBColumn> getColumns(Long id, String sql, User user) throws SQLException;
 }

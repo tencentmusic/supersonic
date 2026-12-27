@@ -37,7 +37,8 @@ public interface ModelService {
 
     UnAvailableItemResp getUnAvailableItem(FieldRemovedReq fieldRemovedReq);
 
-    Map<String, ModelSchema> buildModelSchema(ModelBuildReq modelBuildReq) throws SQLException;
+    Map<String, ModelSchema> buildModelSchema(ModelBuildReq modelBuildReq, User user)
+            throws SQLException;
 
     List<ModelResp> getModelListWithAuth(User user, Long domainId, AuthType authType);
 

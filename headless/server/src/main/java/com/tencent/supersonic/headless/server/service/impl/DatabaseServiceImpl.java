@@ -242,41 +242,42 @@ public class DatabaseServiceImpl extends ServiceImpl<DatabaseDOMapper, DatabaseD
     }
 
     @Override
-    public List<String> getCatalogs(Long id) throws SQLException {
-        DatabaseResp databaseResp = getDatabase(id);
+    public List<String> getCatalogs(Long id, User user) throws SQLException {
+        DatabaseResp databaseResp = getDatabase(id, user);
         DbAdaptor dbAdaptor = DbAdaptorFactory.getEngineAdaptor(databaseResp.getType());
         return dbAdaptor.getCatalogs(DatabaseConverter.getConnectInfo(databaseResp));
     }
 
     @Override
-    public List<String> getDbNames(Long id, String catalog) throws SQLException {
-        DatabaseResp databaseResp = getDatabase(id);
+    public List<String> getDbNames(Long id, String catalog, User user) throws SQLException {
+        DatabaseResp databaseResp = getDatabase(id, user);
         DbAdaptor dbAdaptor = DbAdaptorFactory.getEngineAdaptor(databaseResp.getType());
         return dbAdaptor.getDBs(DatabaseConverter.getConnectInfo(databaseResp), catalog);
     }
 
     @Override
-    public List<String> getTables(Long id, String catalog, String db) throws SQLException {
-        DatabaseResp databaseResp = getDatabase(id);
+    public List<String> getTables(Long id, String catalog, String db, User user)
+            throws SQLException {
+        DatabaseResp databaseResp = getDatabase(id, user);
         DbAdaptor dbAdaptor = DbAdaptorFactory.getEngineAdaptor(databaseResp.getType());
         return dbAdaptor.getTables(DatabaseConverter.getConnectInfo(databaseResp), catalog, db);
     }
 
     @Override
-    public Map<String, List<DBColumn>> getDbColumns(ModelBuildReq modelBuildReq)
+    public Map<String, List<DBColumn>> getDbColumns(ModelBuildReq modelBuildReq, User user)
             throws SQLException {
         Map<String, List<DBColumn>> dbColumnMap = new HashMap<>();
         if (StringUtils.isNotBlank(modelBuildReq.getSql())) {
             List<DBColumn> columns =
-                    getColumns(modelBuildReq.getDatabaseId(), modelBuildReq.getSql());
-            DatabaseResp databaseResp = getDatabase(modelBuildReq.getDatabaseId());
+                    getColumns(modelBuildReq.getDatabaseId(), modelBuildReq.getSql(), user);
+            DatabaseResp databaseResp = getDatabase(modelBuildReq.getDatabaseId(), user);
             DbAdaptor engineAdaptor = DbAdaptorFactory.getEngineAdaptor(databaseResp.getType());
             columns.forEach(c -> c.setFieldType(engineAdaptor.classifyColumnType(c.getDataType())));
             dbColumnMap.put(modelBuildReq.getSql(), columns);
         } else {
             for (String table : modelBuildReq.getTables()) {
                 List<DBColumn> columns = getColumns(modelBuildReq.getDatabaseId(),
-                        modelBuildReq.getCatalog(), modelBuildReq.getDb(), table);
+                        modelBuildReq.getCatalog(), modelBuildReq.getDb(), table, user);
                 dbColumnMap.put(table, columns);
             }
         }
@@ -284,9 +285,9 @@ public class DatabaseServiceImpl extends ServiceImpl<DatabaseDOMapper, DatabaseD
     }
 
     @Override
-    public List<DBColumn> getColumns(Long id, String catalog, String db, String table)
+    public List<DBColumn> getColumns(Long id, String catalog, String db, String table, User user)
             throws SQLException {
-        DatabaseResp databaseResp = getDatabase(id);
+        DatabaseResp databaseResp = getDatabase(id, user);
         catalog = StringUtils.isEmpty(catalog) ? db : catalog;
         return getColumns(databaseResp, catalog, db, table);
     }
@@ -299,12 +300,12 @@ public class DatabaseServiceImpl extends ServiceImpl<DatabaseDOMapper, DatabaseD
     }
 
     @Override
-    public List<DBColumn> getColumns(Long id, String sql) throws SQLException {
+    public List<DBColumn> getColumns(Long id, String sql, User user) throws SQLException {
         if (sql.endsWith(";")) {
             sql = sql.substring(0, sql.length() - 1);
         }
         String wrapSql = String.format("select * from (%s) a limit 1", sql);
-        DatabaseResp databaseResp = getDatabase(id);
+        DatabaseResp databaseResp = getDatabase(id, user);
         SemanticQueryResp semanticQueryResp = executeSql(wrapSql, databaseResp);
         List<DBColumn> dbColumns = Lists.newArrayList();
         for (QueryColumn queryColumn : semanticQueryResp.getColumns()) {
