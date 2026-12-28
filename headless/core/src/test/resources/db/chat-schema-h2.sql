@@ -17,7 +17,7 @@ CREATE TABLE `chat`
     `create_time`   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP ,
     `last_time`     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP ,
     `creator`       varchar(30)  DEFAULT NULL,
-    `last_question` varchar(200) DEFAULT NULL,
+    `last_question` varchar(500) DEFAULT NULL,
     `is_delete`     INT DEFAULT '0' COMMENT 'is deleted',
     `is_top`        INT DEFAULT '0' COMMENT 'is top',
     PRIMARY KEY (`chat_id`)

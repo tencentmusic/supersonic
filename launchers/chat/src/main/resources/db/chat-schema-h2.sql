@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS `s2_chat`
     `create_time`   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP ,
     `last_time`     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP ,
     `creator`       varchar(30)  DEFAULT NULL,
-    `last_question` varchar(200) DEFAULT NULL,
+    `last_question` varchar(500) DEFAULT NULL,
     `is_delete`     INT DEFAULT '0' COMMENT 'is deleted',
     `is_top`        INT DEFAULT '0' COMMENT 'is top',
     PRIMARY KEY (`chat_id`)
@@ -57,7 +57,7 @@ CREATE TABLE `s2_chat_statistics`
     `question_id`             BIGINT  NOT NULL,
     `chat_id`           BIGINT NOT NULL ,
     `user_name`         varchar(150)  DEFAULT NULL COMMENT '',
-    `query_text`          varchar(200),
+    `query_text`          varchar(500),
     `interface_name`         varchar(100)  DEFAULT NULL COMMENT '',
     `cost` INT(6) NOT NULL ,
     `type` INT NOT NULL ,
