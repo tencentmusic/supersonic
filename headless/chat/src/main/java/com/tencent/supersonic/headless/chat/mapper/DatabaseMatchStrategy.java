@@ -31,10 +31,17 @@ public class DatabaseMatchStrategy extends SingleMatchStrategy<DatabaseMapResult
 
     private ThreadLocal<List<SchemaElement>> allElements = ThreadLocal.withInitial(ArrayList::new);
 
+    private ThreadLocal<Map<String, Set<SchemaElement>>> nameToItems = new ThreadLocal<>();
+
     @Override
     public Map<MatchText, List<DatabaseMapResult>> match(ChatQueryContext chatQueryContext,
             List<S2Term> terms, Set<Long> detectDataSetIds) {
-        allElements.set(getSchemaElements(chatQueryContext));
+        List<SchemaElement> schemaElements = getSchemaElements(chatQueryContext);
+        allElements.set(schemaElements);
+        // Build the name index once per mapping pass. detectByStep runs once per
+        // candidate span (potentially thousands of tasks), so rebuilding it there
+        // repeats the same work for every span.
+        nameToItems.set(getNameToItems(schemaElements));
         return super.match(chatQueryContext, terms, detectDataSetIds);
     }
 
@@ -45,12 +52,21 @@ public class DatabaseMatchStrategy extends SingleMatchStrategy<DatabaseMapResult
         }
 
         Double metricDimensionThresholdConfig = getThreshold(chatQueryContext);
-        Map<String, Set<SchemaElement>> nameToItems = getNameToItems(allElements.get());
+        Map<String, Set<SchemaElement>> items = nameToItems.get();
+        if (items == null) {
+            items = getNameToItems(allElements.get());
+        }
         List<DatabaseMapResult> results = new ArrayList<>();
-        for (Entry<String, Set<SchemaElement>> entry : nameToItems.entrySet()) {
+        for (Entry<String, Set<SchemaElement>> entry : items.entrySet()) {
             String name = entry.getKey();
+            // Containment is a required acceptance criterion and is far cheaper
+            // than edit distance: check it first so spans that cannot match a
+            // name never pay for the similarity computation.
+            if (!name.contains(detectSegment)) {
+                continue;
+            }
             double similarity = EditDistanceUtils.getSimilarity(detectSegment, name);
-            if (!name.contains(detectSegment) || similarity < metricDimensionThresholdConfig) {
+            if (similarity < metricDimensionThresholdConfig) {
                 continue;
             }
             Set<SchemaElement> schemaElements = entry.getValue();
@@ -84,12 +100,15 @@ public class DatabaseMatchStrategy extends SingleMatchStrategy<DatabaseMapResult
         if (CollectionUtils.isEmpty(schemaElements)) {
             return null;
         }
+        Map<String, Set<SchemaElement>> items = nameToItems.get();
         return (t) -> (Supplier<List<DatabaseMapResult>>) () -> {
             try {
                 allElements.set(schemaElements);
+                nameToItems.set(items);
                 return t.get();
             } finally {
                 allElements.remove();
+                nameToItems.remove();
             }
         };
     }
